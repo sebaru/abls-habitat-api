@@ -416,26 +416,25 @@
                                alias_consigne->tech_id, alias_consigne->acronyme, alias->acronyme );
           return(NULL);
         }
-
-       gint taille = 512;
-       action = New_action();
-       action->alors = New_chaine( taille );
-
-       g_snprintf( action->alors, taille,
-                   "   if (prev_state!=1) Dls_data_WATCHDOG_set ( vars, _%s_%s, Dls_data_REGISTRE_get ( _%s_%s ) );\n",
+     }
+    action = New_action();
+    action->alors = New_chaine( 256 );
+    action->sinon = New_chaine( 256 );
+    g_snprintf( action->sinon, action->taille_sinon,
+                "   Dls_data_WATCHDOG_set ( vars, _%s_%s, FALSE, 0 );\n",
+                alias->tech_id, alias->acronyme );
+    if (alias_consigne)
+     { g_snprintf( action->alors, action->taille_alors,
+                   "   Dls_data_WATCHDOG_set ( vars, _%s_%s, TRUE, Dls_data_REGISTRE_get ( _%s_%s ) );\n",
                    alias->tech_id, alias->acronyme,
                    alias_consigne->tech_id, alias_consigne->acronyme
                  );
-       return(action);
      }
-
-    gint consigne = Get_option_entier ( all_options, T_CONSIGNE, 600 );
-    gint taille = 256;
-    action = New_action();
-    action->alors = New_chaine( taille );
-
-    g_snprintf( action->alors, taille, "   if (prev_state!=1) Dls_data_WATCHDOG_set ( vars, _%s_%s, %d );\n",
+    else
+     { gint consigne = Get_option_entier ( all_options, T_CONSIGNE, 600 );
+       g_snprintf( action->alors, action->taille_alors, "   Dls_data_WATCHDOG_set ( vars, _%s_%s, TRUE, %d );\n",
                 alias->tech_id, alias->acronyme, consigne );
+     }
     return(action);
   }
 /******************************************************************************************************************************/
@@ -527,7 +526,7 @@
      { g_snprintf( chaine, sizeof(chaine),
                    "  Dls_data_VISUEL_set_libelle ( vars, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, libelle );
        g_strlcat ( action->alors, chaine, taille );
-     } 
+     }
 
     gchar *badge = Get_option_chaine ( local_options, T_BADGE, NULL );
     if (badge)

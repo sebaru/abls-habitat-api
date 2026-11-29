@@ -453,6 +453,38 @@ else
     _test_fail "POST /dls/compil" "attendu: 200, reçu: ${LAST_HTTP_CODE}"
 fi
 
+log_info "Test: action Watchdog - génération du front montant"
+DLS_WATCHDOG_ORIGINAL_SOURCE_B64=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10), '') FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
+DLS_WATCHDOG_SOURCE='#define WD_TEST <-> _WATCHDOG(consigne=600);
+- _TRUE -> WD_TEST;
+- _TRUE -- daa=10, dad=10 -> WD_TEST;
+switch
+ | - _TRUE -> WD_TEST;
+ | - -> WD_TEST;
+'
+DLS_WATCHDOG_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DLS_WATCHDOG_SOURCE}" \
+    '{"tech_id":$tech_id,"sourcecode":$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DLS_WATCHDOG_PAYLOAD}")
+assert_http_status 200 "POST /dls/compil Watchdog → HTTP 200"
+DLS_WATCHDOG_ERROR_COUNT=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
+DLS_WATCHDOG_CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
+DLS_WATCHDOG_ERRORLOG=$(db_domain_query "SELECT errorlog FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
+DLS_WATCHDOG_TRUE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( vars, _TEST_DLS_WD_TEST, TRUE, 600 )' | wc -l || true)
+DLS_WATCHDOG_FALSE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( vars, _TEST_DLS_WD_TEST, FALSE, 0 )' | wc -l || true)
+_test_start
+if [[ "${DLS_WATCHDOG_ERROR_COUNT}" == "0" &&
+      "${DLS_WATCHDOG_TRUE_CALLS}" -eq 4 &&
+      "${DLS_WATCHDOG_FALSE_CALLS}" -eq 3 &&
+      "${DLS_WATCHDOG_CODEC}" != *"prev_state!=1) Dls_data_WATCHDOG"* ]]; then
+    _test_pass "Watchdog génère les appels TRUE/FALSE sans prev_state, y compris différé et switch racine"
+else
+    _test_fail "Génération du front montant Watchdog" \
+        "error_count=${DLS_WATCHDOG_ERROR_COUNT}, TRUE=${DLS_WATCHDOG_TRUE_CALLS}, FALSE=${DLS_WATCHDOG_FALSE_CALLS}, errorlog=${DLS_WATCHDOG_ERRORLOG}, codec=${DLS_WATCHDOG_CODEC}"
+fi
+db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${DLS_WATCHDOG_ORIGINAL_SOURCE_B64}') WHERE tech_id='TEST_DLS';" >/dev/null
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "Restauration et recompilation de TEST_DLS après test Watchdog → HTTP 200"
+
 log_info "Test: POST /assistant/ia/chat - fournisseur non configuré"
 RESPONSE=$(api_call POST /assistant/ia/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"tech_id":"TEST_DLS","action":"explain","message":"Explique ce module","sourcecode":"/* test */"}')

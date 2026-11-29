@@ -825,7 +825,7 @@ end:
 
 /******************** Creation de la fonction de mapping et preparation des listes d'acronymes utilisés ***********************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"
-                                         " void remap_all_alias ( struct DLS_PLUGIN *vars )\n"
+                                         " void remap_all_alias ( struct DLS_PLUGIN *plugin )\n"
                                          "  {\n");
     liste = Dls_scanner->Alias;                                 /* Libération des alias, et remonté d'un Warning si il y en a */
     while(liste)
@@ -932,7 +932,7 @@ end:
 
 /***************************************************** Initialisation du plugin ***********************************************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"
-                                         " void Init ( struct DLS_PLUGIN *vars )\n"
+                                         " void Init ( struct DLS_PLUGIN *plugin )\n"
                                          "  {\n");
 
 /***************************************************** Init des Visuels *******************************************************/
