@@ -90,18 +90,20 @@
     gboolean retour = FALSE;
 
     JsonNode *RootNode = Json_create();
-    if (!RootNode) return(NULL);
+    if (!RootNode)
+     { Info ( __func__, "agent", domain->uuid, LOG_ERR, "Unable to allocate agent configuration" ); return(NULL); }
 
     gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
     if (agent_tech_id_safe)
      { retour = DB_Read ( domain, RootNode, NULL,
-                          "SELECT a.agent_tech_id, a.agent_classe, a.description, s.agent_tech_id AS server_tech_id "
+                          "SELECT a.agent_tech_id, a.agent_classe, a.description, a.server_uuid, s.agent_tech_id AS server_tech_id "
                           "FROM agents AS a "
                           "INNER JOIN agent_server AS s USING(server_uuid) "
                           "WHERE a.agent_tech_id='%s' LIMIT 1",
                           agent_tech_id_safe );
-       g_free(agent_tech_id_safe);
+       g_free ( agent_tech_id_safe );
      }
+    else Info ( __func__, "agent", domain->uuid, LOG_ERR, "Unable to normalize agent configuration lookup" );
     if (!retour || !Json_has_member ( RootNode, "agent_tech_id" )
         || Check_agent_classe ( Json_get_string ( RootNode, "agent_classe" ) ) == FALSE)
      { Json_unref ( RootNode );
