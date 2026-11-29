@@ -71,3 +71,10 @@ Domain schema version 130 permanently drops `map_question_vocale` and
 migration. These keys are no longer returned by `GET /mnemos/list?classe=R`,
 `GET /dls/monitor?classe=REGISTRE`, or `GET /run/dls/load`. The other register
 fields, Whisper transcription, and `_COMMAND_TEXT` mappings are unchanged.
+
+## Watchdog rising-edge memory
+
+Domain schema version 131 adds `etat` to `mnemos_WATCHDOG`. DLS agents send it
+with `restant` in `POST /run/mnemos/save`, and `GET /run/dls/load` returns it so
+the rising-edge memory survives plugin reloads and agent restarts. Agents that
+omit `etat` save it as `false`.

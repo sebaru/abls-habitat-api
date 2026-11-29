@@ -417,14 +417,15 @@
           return(NULL);
         }
      }
+    gint taille = 256;
     action = New_action();
-    action->alors = New_chaine( 256 );
-    action->sinon = New_chaine( 256 );
-    g_snprintf( action->sinon, action->taille_sinon,
+    action->alors = New_chaine( taille );
+    action->sinon = New_chaine( taille );
+    g_snprintf( action->sinon, taille,
                 "   Dls_data_WATCHDOG_set ( vars, _%s_%s, FALSE, 0 );\n",
                 alias->tech_id, alias->acronyme );
     if (alias_consigne)
-     { g_snprintf( action->alors, action->taille_alors,
+     { g_snprintf( action->alors, taille,
                    "   Dls_data_WATCHDOG_set ( vars, _%s_%s, TRUE, Dls_data_REGISTRE_get ( _%s_%s ) );\n",
                    alias->tech_id, alias->acronyme,
                    alias_consigne->tech_id, alias_consigne->acronyme
@@ -432,7 +433,7 @@
      }
     else
      { gint consigne = Get_option_entier ( all_options, T_CONSIGNE, 600 );
-       g_snprintf( action->alors, action->taille_alors, "   Dls_data_WATCHDOG_set ( vars, _%s_%s, TRUE, %d );\n",
+       g_snprintf( action->alors, taille, "   Dls_data_WATCHDOG_set ( vars, _%s_%s, TRUE, %d );\n",
                 alias->tech_id, alias->acronyme, consigne );
      }
     return(action);

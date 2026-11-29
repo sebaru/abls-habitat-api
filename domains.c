@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 130
+ #define DOMAIN_DATABASE_VERSION 131
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -781,6 +781,7 @@
                "`libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
                "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`restant` INT(11) NOT NULL DEFAULT 0,"
+               "`etat` BOOLEAN NOT NULL DEFAULT 0,"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_watchdog_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
@@ -2382,6 +2383,10 @@
      { if (!DB_Write ( domain, "ALTER TABLE `mnemos_REGISTRE` "
                                "DROP COLUMN IF EXISTS `map_question_vocale`, "
                                "DROP COLUMN IF EXISTS `map_reponse_vocale`" )) return;
+     }
+    if (db_version<131)                                  /* Mémoire du front montant des watchdogs, pour restauration */
+     { if (!DB_Write ( domain, "ALTER TABLE `mnemos_WATCHDOG` ADD COLUMN IF NOT EXISTS `etat` BOOLEAN NOT NULL DEFAULT 0 "
+                               "AFTER `restant`" )) return;
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,
