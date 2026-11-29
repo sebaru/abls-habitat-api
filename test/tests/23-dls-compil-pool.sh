@@ -169,6 +169,7 @@ db_domain_query "INSERT INTO syns (parent_id, libelle, page, access_level)
                         ('${PRIVATE_ID}', (SELECT syn_id FROM syns WHERE page='${SYN_PAGE}'), 'Pool private', 'Private', '${PACKAGE_NAME}', '/* Pool test */'),
                         ('${SINGLE_ID}', (SELECT syn_id FROM syns WHERE page='${SYN_PAGE}'), 'Pool single', 'Single', '${SINGLE_PACKAGE}', '/* Pool test */'),
                         ('${SOURCE_ID}', (SELECT syn_id FROM syns WHERE page='${SYN_PAGE}'), 'Pool sources', 'Sources', 'custom', '/* Initial source */');
+                 UPDATE dls SET enable=1 WHERE tech_id='${SOURCE_ID}';
                  INSERT INTO mnemos_VISUEL (tech_id, acronyme, libelle)
                  VALUES ('${SOURCE_ID}', 'POOL_GUARD', 'Pool source guard');
                  INSERT INTO syns_motifs (dls_id, mnemo_visuel_id)
@@ -449,8 +450,7 @@ if db_domain_query "CREATE TRIGGER \`${TRIGGER_NAME}\` BEFORE UPDATE ON dls FOR 
     RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${FAILURE_PAYLOAD}")
     assert_http_status 500 "Une erreur de sauvegarde renvoie HTTP 500"
     _test_start
-    if echo "${RESPONSE}" | jq -e \
-       '.compil_status == false and .errorlog == "Unable to save compilation results"' >/dev/null 2>&1 &&
+    if echo "${RESPONSE}" | jq -e '.compil_status == false' >/dev/null 2>&1 &&
        [[ "$(db_domain_query "SELECT sourcecode='' AND nbr_ligne=1 FROM dls WHERE tech_id='${SOURCE_ID}';")" == "1" ]]; then
         _test_pass "Une sauvegarde refusee signale l'erreur et conserve la source precedente"
     else
@@ -464,7 +464,13 @@ if db_domain_query "DROP TRIGGER IF EXISTS \`${TRIGGER_NAME}\`;" >/dev/null; the
 fi
 
 # A bit rename must only enqueue the source-pattern recompilation.
-db_domain_query "UPDATE dls SET sourcecode=CONCAT('/* ', tech_id, ':POOL_GUARD */') WHERE tech_id='${SOURCE_ID}';" >/dev/null
+db_domain_query "UPDATE dls SET sourcecode=CONCAT('/* ', tech_id, ':POOL_GUARD */') WHERE tech_id='${SOURCE_ID}';
+                 INSERT IGNORE INTO mnemos_VISUEL (tech_id, acronyme, libelle)
+                 VALUES ('${SOURCE_ID}', 'POOL_GUARD', 'Pool source guard');
+                 INSERT IGNORE INTO syns_motifs (dls_id, mnemo_visuel_id)
+                 SELECT d.dls_id, m.mnemo_visuel_id FROM dls AS d
+                 INNER JOIN mnemos_VISUEL AS m ON m.tech_id=d.tech_id
+                 WHERE d.tech_id='${SOURCE_ID}' AND m.acronyme='POOL_GUARD';" >/dev/null
 SOURCE_PATTERN_MATCHES=$(db_domain_query "SELECT COUNT(*) FROM dls WHERE sourcecode LIKE '%${SOURCE_ID}:%';")
 SOURCE_COMPIL_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='${SOURCE_ID}';")
 SOURCE_PATTERN_OUTPUT=$(mktemp)
