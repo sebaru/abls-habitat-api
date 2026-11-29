@@ -28,6 +28,9 @@
 #ifndef _DLS_H_
  #define _DLS_H_
 
+ /* Must match the DLS ABI supported by abls-agent-dls. */
+ #define DLS_ABI_VERSION 1
+
  #define DLS_MONITOR_WATCHER_TTL 300     /* 30 secondes sans keepalive du navigateur et l'observateur est oublié (en top 10Hz) */
  #define ARCHIVE_NONE           0
  #define ARCHIVE_5_SEC          50
@@ -71,6 +74,7 @@
  extern void IA_CHAT_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern void RUN_DLS_PLUGINS_request_get ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *url_param );
  extern void RUN_DLS_LOAD_request_get ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *url_param );
+ extern void RUN_DLS_COMPIL_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request );
  extern void Dls_Send_Reload_to_master ( struct DOMAIN *domain, gchar *tech_id );
  extern void Dls_Compil_one ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin );
  extern gboolean Dls_create_agent_plugin ( struct DOMAIN *domain, gchar *tech_id, gchar *description, gchar *agent_classe );
@@ -86,7 +90,7 @@
  extern void DLS_PACKAGE_DELETE_request ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern gboolean Dls_Apply_package ( struct DOMAIN *domain, JsonNode *PluginNode );
  extern void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode );
- extern void Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode );
+ extern gboolean Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode );
  extern gint Traduire_DLS( gchar *tech_id );                                                                 /* Dans Interp.c */
  extern gboolean Mnemo_auto_create_BI ( struct DOMAIN *domain, gboolean deletable, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gint groupe );
  extern gboolean Mnemo_auto_create_MONO ( struct DOMAIN *domain, gboolean deletable, gchar *tech_id, gchar *acronyme, gchar *libelle_src );
