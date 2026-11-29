@@ -200,6 +200,38 @@ else
     _test_fail "GET /run/dls/load" "attendu: 200, reçu: ${LAST_HTTP_CODE}"
 fi
 
+RESPONSE=$(api_call_agent POST "/run/dls/load" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "POST /run/dls/load returns live metadata"
+DLS_ABI=$(echo "${RESPONSE}" | jq -r '.dls_abi_version // empty')
+_test_start
+if [[ "${DLS_ABI}" =~ ^[1-9][0-9]*$ ]]; then
+    _test_pass "DLS load returns a positive ABI"
+else
+    _test_fail "DLS load missing ABI" "${RESPONSE}"
+    DLS_ABI=1
+fi
+
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" TEST_MODBUS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+assert_http_status 403 "Only a DLS agent can request regeneration"
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "00000000-0000-0000-0000-000000000000" SYS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+assert_http_status 403 "DLS agent cannot request regeneration from another server"
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" UNKNOWN_DLS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+assert_http_status 403 "Unknown DLS agent cannot request regeneration"
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":$((DLS_ABI + 1))}")
+assert_http_status 409 "Incompatible DLS ABI cannot request regeneration"
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"NO_SUCH_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+assert_http_status 404 "Unknown DLS cannot be regenerated"
 # =============================================================================
 # GET /run/horloges
 # =============================================================================
@@ -512,6 +544,21 @@ for add_route in di ci do ai ao mono bi watchdog horloge; do
         "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" "${TEST_AGENT_TECH_ID}" "${TEST_DOMAIN_SECRET}" '{}')
     assert_http_status 400 "POST /run/agent/add/${add_route} sans champs requis → HTTP 400"
 done
+
+RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
+    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+assert_http_status 200 "DLS agent can regenerate a compatible plugin"
+RESPONSE=$(api_call_agent POST "/run/dls/load" \
+    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "Regenerated DLS metadata is available"
+_test_start
+if echo "${RESPONSE}" | jq -e --arg abi "${DLS_ABI}" \
+    '.codec | contains("#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != \($abi)") and contains("guint abi_version (void)") and contains("gchar *compil_date (void)")' >/dev/null; then
+    _test_pass "Generated C checks and exports the ABI and exposes a separate date"
+else
+    _test_fail "Generated C missing ABI or date" "${RESPONSE}"
+fi
 
 print_suite_summary "Suite 22 - Endpoints /run/* (Agent HMAC)"
 [[ ${TESTS_FAILED} -eq 0 ]]

@@ -735,6 +735,16 @@ end:
 
     Emettre( Dls_scanner->scan_instance, " #include <abls-agent-dls/dls_plugin.h>\n" );
     Emettre( Dls_scanner->scan_instance, " #include <math.h>\n" );
+
+/*--------------------------------------- Controle de l'ABI version ----------------------------------------------------------*/
+    gchar abi_check[256];
+    g_snprintf ( abi_check, sizeof(abi_check),
+                 "#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != %d\n"
+                 "#error \"Incompatible DLS ABI\"\n"
+                 "#endif\n"
+                 "guint abi_version (void) { return DLS_ABI_VERSION; }\n",
+                 DLS_ABI_VERSION );
+    Emettre ( Dls_scanner->scan_instance, abi_check );
 /*--------------------------------------- Création des mnemoniques permanents ------------------------------------------------*/
     GList *options;
     options = New_option_chaine ( NULL, T_LIBELLE, "Statut de Synthèse de la communication du module" );
@@ -805,7 +815,9 @@ end:
     g_snprintf(chaine, sizeof(chaine),
               "/*******************************************************/\n"
               " gchar *version (void)\n"
-              "  { return(\"%s - %s\"); \n  }\n ", ABLS_API_VERSION, date );
+              "  { return(\"%s\"); \n  }\n"
+              " gchar *compil_date (void)\n"
+              "  { return(\"%s\"); \n  }\n ", ABLS_API_VERSION, date );
     Emettre( Dls_scanner->scan_instance, chaine );                                                    /* Ecriture du prologue */
     fclose(rc);
 

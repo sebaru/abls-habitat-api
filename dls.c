@@ -43,7 +43,7 @@
 /******************************************************************************************************************************/
 /* Dls_load: Charge la configuration et de l'agent DLS                                                                        */
 /* Entrée: le domaine d'application, les headers HTTP et le node destination des donées                                       */
-/* Sortie: néant                                                                                                              */
+/* Sortie: FALSE si l'agent n'est pas trouvé                                                                                  */
 /******************************************************************************************************************************/
  gboolean Dls_load ( struct DOMAIN *domain, struct ABLS_HEADERS *abls_headers, JsonNode *DstNode )
   { DB_Read ( domain, DstNode, NULL,
@@ -57,38 +57,52 @@
 /******************************************************************************************************************************/
 /* Dls_save_plugin: Sauvegarde les buffers de la traduction du plugin                                                         */
 /* Entrée: le domaine d'application, l'utilisateur générateur de l'évènement et le PluginNode                                 */
-/* Sortie: néant                                                                                                              */
+/* Sortie: FALSE si la sauvegarde échoue                                                                                      */
 /******************************************************************************************************************************/
- void Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode )
+ gboolean Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode )
   { gchar *tech_id = Json_get_string ( PluginNode, "tech_id" );
-    if (!tech_id) return;
+    if (!tech_id) return(FALSE);
 
     if (Json_has_member ( PluginNode, "sourcecode" ))
      { gchar *sourcecode = Normaliser_chaine ( Json_get_string ( PluginNode, "sourcecode" ) );
-       DB_Write ( domain, "UPDATE dls SET sourcecode='%s' WHERE tech_id='%s'", (sourcecode ? sourcecode : "Memory error"), tech_id );
+       if (!sourcecode)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize source code", tech_id ); return(FALSE); }
+       gboolean saved = DB_Write ( domain, "UPDATE dls SET sourcecode='%s' WHERE tech_id='%s'", sourcecode, tech_id );
        g_free(sourcecode);
+       if (!saved)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save source code: %s", tech_id, domain->mysql_last_error ); return(FALSE); }
      }
 
     gchar *errorlog = NULL, *codec = NULL;
     if (Json_has_member ( PluginNode, "errorlog" ))   errorlog   = Normaliser_chaine ( Json_get_string ( PluginNode, "errorlog" ) );
     if (Json_has_member ( PluginNode, "codec" ))      codec      = Normaliser_chaine ( Json_get_string ( PluginNode, "codec" ) );
+    if ((Json_has_member ( PluginNode, "errorlog" ) && !errorlog) ||
+        (Json_has_member ( PluginNode, "codec" ) && !codec))
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize compilation output", tech_id );
+       g_free ( errorlog );
+       g_free ( codec );
+       return(FALSE);
+     }
 
-    DB_Write ( domain, "UPDATE dls SET compil_status='%d', compil_date = NOW(), compil_time = '%d', compil_user='%s', "
-                       "nbr_ligne = LENGTH(`sourcecode`)-LENGTH(REPLACE(`sourcecode`,'\n',''))+1, codec='%s', errorlog='%s', "
-                       "error_count='%d', warning_count='%d' "
-                       "WHERE tech_id='%s'",
-               Json_get_bool ( PluginNode, "compil_status" ),
-               Json_get_int  ( PluginNode, "compil_time" ),
-               (token ? Json_get_string ( token, "preferred_username" ) : "système"),
-               (codec ? codec : "No CodeC error"),
-               (errorlog ? errorlog : "No ErrorLog error"),
-               Json_get_int ( PluginNode, "error_count" ),
-               Json_get_int ( PluginNode, "warning_count" ),
-               tech_id );
+    gboolean saved = DB_Write ( domain, "UPDATE dls SET compil_status='%d', compil_date = NOW(), compil_time = '%d', compil_user='%s', "
+                               "nbr_ligne = LENGTH(`sourcecode`)-LENGTH(REPLACE(`sourcecode`,'\n',''))+1, codec='%s', errorlog='%s', "
+                               "error_count='%d', warning_count='%d' "
+                               "WHERE tech_id='%s'",
+                               Json_get_bool ( PluginNode, "compil_status" ),
+                               Json_get_int  ( PluginNode, "compil_time" ),
+                               (token ? Json_get_string ( token, "preferred_username" ) : "système"),
+                               (codec ? codec : "No CodeC error"),
+                               (errorlog ? errorlog : "No ErrorLog error"),
+                               Json_get_int ( PluginNode, "error_count" ),
+                               Json_get_int ( PluginNode, "warning_count" ),
+                               tech_id );
     if (errorlog) g_free(errorlog);
     if (codec)    g_free(codec);
     DB_Cache_invalidate ( domain );                  /* La compilation réécrit mnemos, dictionnaire et syns_motifs */
+    if (!saved)
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save compilation: %s", tech_id, domain->mysql_last_error ); return(FALSE); }
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': New source code saved in database", tech_id );
+    return(TRUE);
   }
 /******************************************************************************************************************************/
 /* Dls_commit_plugin: Commit un plugin dans GIT                                                                               */
@@ -198,20 +212,21 @@ end:
      { Info ( __func__, "dls", domain ? domain->uuid : NULL, LOG_ERR, "Invalid plugin compilation context" ); return; }
 
     gchar *tech_id = Json_get_string ( plugin, "tech_id" );
-    if (!tech_id || !*tech_id)
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Missing plugin tech_id" ); return; }
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Missing or invalid plugin tech_id" ); return; }
 
     if (Dls_Apply_package ( domain, plugin ) == FALSE)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Error when applying package / sourcode. Dropping.", tech_id ); return; }
 
     Dls_Apply_params ( domain, plugin );
     Dls_traduire_plugin ( domain, plugin );                /* Le résultat de la traduction est dans le pluginNode directement */
-    Dls_save_plugin ( domain, token, plugin );                              /* On sauve le codec, l'errorlog et le sourcecode */
+    if (!Dls_save_plugin ( domain, token, plugin ))
+     { Json_add_bool ( plugin, "compil_status", FALSE ); return; }
 
     if (Json_has_member ( plugin, "compil_status" ) && Json_get_bool ( plugin, "compil_status" ) &&
         Json_has_member ( plugin, "error_count" ) && Json_get_int ( plugin, "error_count" ) == 0 )
-     { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK, sending Compil Order to Master Agent", tech_id );
-       Dls_commit_plugin ( domain, plugin );
+     { Dls_commit_plugin ( domain, plugin );
+       Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK, sending Compil Order to Master Agent", tech_id );
        Dls_Send_Reload_to_master ( domain, tech_id );
        if (Json_has_member ( plugin, "need_remap" ) && Json_get_bool ( plugin, "need_remap" ))
         { MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" ); }
@@ -966,11 +981,16 @@ end:
 /******************************************************************************************************************************/
  void RUN_DLS_LOAD_request_get ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *url_param )
   { if (Http_fail_if_has_not ( domain, path, msg, url_param, "tech_id")) return;
+    gchar *requested_tech_id = Json_get_string ( url_param, "tech_id" );
+    if (!String_is_valid_tech_id ( requested_tech_id))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid tech_id", NULL ); return; }
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( url_param, "tech_id" ) );
+    gchar *tech_id = Normaliser_chaine ( requested_tech_id );
+    if (!tech_id)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Unable to normalize tech_id", RootNode ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, NULL,
                                "SELECT tech_id, shortname, name, codec, enable FROM dls WHERE tech_id='%s'", tech_id );
@@ -993,8 +1013,47 @@ end:
                                                                      "WHERE tech_id='%s' AND agent_tech_id NOT LIKE '_%%'", tech_id );
     g_free(tech_id);
 
+    if (retour && !Json_has_member ( RootNode, "tech_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", RootNode ); return; }
+    Json_add_int ( RootNode, "dls_abi_version", DLS_ABI_VERSION );
     Json_add_bool ( RootNode, "api_cache", TRUE );                                     /* Active la cache sur les agents */
     if (!retour) { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "dls internals sent", RootNode );
+  }
+/******************************************************************************************************************************/
+/* RUN_DLS_COMPIL_request_post: Recompile un plugin pour un agent DLS autorisé si son ABI correspond à celle de l'API         */
+/* Entrées: le contexte HTTP et la requête JSON contenant tech_id et dls_abi_version                                            */
+/* Sortie : réponse HTTP JSON ; publication du rechargement MQTT en cas de succès                                              */
+/******************************************************************************************************************************/
+ void RUN_DLS_COMPIL_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
+  { JsonNode *agent = AGENT_get_config ( domain, abls_headers->agent_tech_id );
+    if (!agent)
+     { Info ( __func__, "dls", domain->uuid, LOG_WARNING, "Unable to verify DLS agent '%s'", abls_headers->agent_tech_id );
+       Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "DLS agent required", NULL );
+       return;
+     }
+    gchar *classe = Json_get_string ( agent, "agent_classe" );
+    gchar *server_uuid = Json_get_string ( agent, "server_uuid" );
+    gboolean is_dls = classe && server_uuid && !strcasecmp ( classe, "dls" ) &&
+                      !strcasecmp ( server_uuid, abls_headers->server_uuid );
+    Json_unref ( agent );
+    if (!is_dls)
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "DLS agent required", NULL ); return; }
+    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "dls_abi_version" )) return;
+    if (Json_get_int ( request, "dls_abi_version" ) != DLS_ABI_VERSION)
+     { Http_Send_json_response ( msg, SOUP_STATUS_CONFLICT, "Incompatible DLS ABI", NULL ); return; }
+
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid tech_id", NULL ); return; }
+    JsonNode *plugin = Json_create ();
+    if (!plugin) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+    Dls_Compil_one ( domain, NULL, plugin );
+    if (!Json_has_member ( plugin, "compil_status" ) || !Json_get_bool ( plugin, "compil_status" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "DLS compilation failed", NULL ); }
+    else
+     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS compiled", NULL ); }
+    Json_unref ( plugin );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

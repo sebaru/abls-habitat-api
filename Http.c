@@ -502,6 +502,7 @@
           Info ( __func__, "http", domain->uuid, LOG_DEBUG, "POST %s requested by agent '%s'", path, abls_headers.agent_tech_id );
 
                if (!strcasecmp ( path, "/run/agent/config"           )) RUN_AGENT_CONFIG_request_post ( domain, path, &abls_headers, msg, request );
+          else if (!strcasecmp ( path, "/run/dls/compil"             )) RUN_DLS_COMPIL_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/agent/add/di"           )) RUN_AGENT_ADD_DI_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/agent/add/mono"         )) RUN_AGENT_ADD_MONO_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/agent/add/bi"           )) RUN_AGENT_ADD_BI_request_post ( domain, path, &abls_headers, msg, request );
