@@ -916,7 +916,6 @@ end:
     timer.it_value.tv_usec = timer.it_interval.tv_usec = 100000;                                    /* = 10 fois par secondes */
     setitimer( ITIMER_REAL, &timer, NULL );                                                                /* Active le timer */
     Global.Keep_running = TRUE;                                                              /* Par défaut, on veut tourner ! */
-    g_mutex_init ( &Global.Nbr_compil_mutex );
 /******************************************************* Read Config file *****************************************************/
     Global.config = Json_create ();
     if (!Global.config)
@@ -1132,7 +1131,6 @@ phase_2_failed:
 phase_1_failed:
     g_clear_object ( &Global.http_cancellable );
     g_rw_lock_clear ( &Global.domaines_lock );
-    g_mutex_clear ( &Global.Nbr_compil_mutex );
     Json_unref(Global.config);
     Info ( __func__, "http", "master", LOG_INFO, "API stopped" );
     return(exit_status);

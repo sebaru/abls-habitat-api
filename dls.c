@@ -26,15 +26,13 @@
  */
 
 /************************************************** Prototypes de fonctions ***************************************************/
- #include <sys/sysinfo.h>
- #include <sys/prctl.h>
  #include <sys/wait.h>
  #include <errno.h>
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
 
- struct DLS_COMPIL_THREAD_INFO
+ struct DLS_COMPIL_POOL_TASK
   { struct DOMAIN *domain;
     JsonNode *pluginNode;
     JsonNode *token;
@@ -233,16 +231,35 @@ end:
      } else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Parsing Failed.", tech_id );
   }
 /******************************************************************************************************************************/
-/* Dls_compil_agent_plugin_thread: Compilation d'un plugin d'agent depuis un thread détaché                                   */
-/* Entrée: les parametres du thread                                                                                           */
-/* Sortie: néant                                                                                                              */
+/* Dls_compil_pool_push: Ajoute une compilation au pool DLS partagé                                                          */
+/* Entrée: domaine, token optionnel et plugin                                                                                */
+/* Sortie: TRUE si la compilation est en file                                                                                */
 /******************************************************************************************************************************/
- static gpointer Dls_compil_agent_plugin_thread ( gpointer data )
-  { struct DLS_COMPIL_THREAD_INFO *info = data;
-    Dls_Compil_one ( info->domain, NULL, info->pluginNode );
-    Json_unref ( info->pluginNode );
-    g_free(info);
-    return(NULL);
+ static gboolean Dls_compil_pool_push ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin )
+  { if (!domain || !plugin || !Json_has_member ( plugin, "tech_id" ))
+     { Info ( __func__, "dls", domain ? domain->uuid : NULL, LOG_ERR, "Invalid compilation task" ); return(FALSE); }
+    if (!Global.dls_compil_pool)
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "DLS compilation pool is unavailable" ); return(FALSE); }
+
+    struct DLS_COMPIL_POOL_TASK *info = g_try_malloc0 ( sizeof ( struct DLS_COMPIL_POOL_TASK ) );
+    if (!info)
+     { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Unable to allocate compilation task",
+              Json_get_string ( plugin, "tech_id" ) );
+       return(FALSE);
+     }
+
+    info->domain = domain;
+    info->token = token ? json_node_ref ( token ) : NULL;
+    info->pluginNode = json_node_ref ( plugin );
+    if (!Run_thread_pool_push ( Global.dls_compil_pool, info ))
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to queue compilation task",
+              Json_get_string ( plugin, "tech_id" ) );
+       Json_unref ( info->pluginNode );
+       Json_unref ( info->token );
+       g_free ( info );
+       return(FALSE);
+     }
+    return(TRUE);
   }
 /******************************************************************************************************************************/
 /* Dls_create_agent_plugin: Crée (ou met à jour) le plugin D.L.S associé à un agent, puis le compile                          */
@@ -271,27 +288,21 @@ end:
      }
     Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': D.L.S plugin created for agent class '%s'", tech_id, agent_classe );
 
-    struct DLS_COMPIL_THREAD_INFO *info = g_try_malloc0 ( sizeof ( struct DLS_COMPIL_THREAD_INFO ) );
     JsonNode *PluginNode = Json_create();
-    if (!info || !PluginNode)
+    if (!PluginNode)
      { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Memory error, plugin not compiled", tech_id );
-       if (info) g_free(info);
-       if (PluginNode) Json_unref ( PluginNode );
+       retour = FALSE;
        goto end;
      }
     gchar *upper_tech_id = g_ascii_strup ( tech_id_safe, -1 );
     Json_add_string ( PluginNode, "tech_id", upper_tech_id );
-    info->domain     = domain;
-    info->pluginNode = PluginNode;
-
-    gchar thread_name[16];                                                       /* Les noms de threads Linux sont limités à 15 */
-    g_snprintf ( thread_name, sizeof(thread_name), "W-CC-%s", upper_tech_id );
     g_free(upper_tech_id);
-    if (!Run_thread_detached ( thread_name, Dls_compil_agent_plugin_thread, info ))
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to start compilation thread", tech_id );
+    if (!Dls_compil_pool_push ( domain, NULL, PluginNode ))
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to queue plugin compilation", tech_id );
        Json_unref ( PluginNode );
-       g_free(info);
+       retour = FALSE;
      }
+    else Json_unref ( PluginNode );
 end:
     if (tech_id_safe)     g_free(tech_id_safe);
     if (description_safe) g_free(description_safe);
@@ -321,73 +332,24 @@ end:
     return(TRUE);
   }
 /******************************************************************************************************************************/
-/* DLS_Compil_one_by_thread: Traduction d'un module depuis un _thread spécifique                                              */
-/* Entrée: les parametres du thread                                                                                           */
-/* Sortie: néant                                                                                                              */
-/******************************************************************************************************************************/
- static void *DLS_Compil_one_by_thread ( struct DLS_COMPIL_THREAD_INFO *info )
-  { struct DOMAIN *domain = info->domain;
-    JsonNode *plugin      = info->pluginNode;
-    JsonNode *token       = info->token;
-    g_free(info);
-    gchar *tech_id   = Json_get_string ( plugin, "tech_id" );
-    gchar chaine[128];
-    g_snprintf( chaine, sizeof(chaine), "W-CC-%s", tech_id );                                      /* Positionne le nom noyau */
-    gchar *upper_name = g_ascii_strup ( chaine, -1 );
-    prctl(PR_SET_NAME, upper_name, 0, 0, 0 );
-    g_free(upper_name);
-
-    Dls_Compil_one ( domain, token, plugin );
-    g_mutex_lock ( &Global.Nbr_compil_mutex );                 /* Increment le nombre de thread de compilation en parallelle */
-    Global.Nbr_compil--;
-    g_mutex_unlock ( &Global.Nbr_compil_mutex );
-    return(NULL);
-  }
-/******************************************************************************************************************************/
-/* DLS_Compil_with_array: Traduction de tous les DLS de l'array en parametre                                                  */
+/* DLS_Compil_with_array: Met en file tous les DLS de l'array                                                                 */
 /* Entrée: le domain, l'array, le token                                                                                       */
-/* Sortie: néant                                                                                                              */
+/* Sortie: nombre de compilations mises en file                                                                              */
 /******************************************************************************************************************************/
- static void DLS_Compil_with_array ( struct DOMAIN *domain, JsonNode *token, JsonArray *array )
-  { pthread_t TID;
-    pthread_attr_t attr;                                                      /* Attribut de thread pour parametrer le module */
-    if ( pthread_attr_init(&attr) )                                                 /* Initialisation des attributs du thread */
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "pthread_attr_init failed." ); return; }
+ static guint DLS_Compil_with_array ( struct DOMAIN *domain, JsonNode *token, JsonArray *array )
+  { if (!array)
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Unable to prepare plugin array for compilation" ); return(0); }
 
-    if ( pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) )                       /* On le laisse joinable au boot */
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "pthread_setdetachstate failed." );
-       pthread_attr_destroy ( &attr );
-       return;
+    guint queued = 0;
+    guint count = json_array_get_length ( array );
+    for (guint index = 0; index < count; index++)
+     { JsonNode *plugin = json_array_get_element ( array, index );
+       if (Dls_compil_pool_push ( domain, token, plugin )) queued++;
      }
-
-    GList *PluginsArray = json_array_get_elements ( array );
-    GList *plugins = PluginsArray;
-    while(plugins)
-     { JsonNode *pluginNode = plugins->data;
-       gchar *tech_id = Json_get_string ( pluginNode, "tech_id" );
-       while (Global.Nbr_compil >= get_nprocs()) sched_yield();                    /* Attente libération d'un slot processeur */
-       struct DLS_COMPIL_THREAD_INFO *info = g_try_malloc0 ( sizeof ( struct DLS_COMPIL_THREAD_INFO ) );
-       if (info)
-        { info->domain     = domain;
-          info->pluginNode = pluginNode;
-          info->token      = token;
-          g_mutex_lock ( &Global.Nbr_compil_mutex );           /* Increment le nombre de thread de compilation en parallelle */
-          Global.Nbr_compil++;                             /* fait +1 avant de lancer le pthread pour etre sur que le thread demarre */
-          if ( pthread_create( &TID, &attr, (void *)DLS_Compil_one_by_thread, info ) )
-           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': pthread_create failed.", tech_id );
-             Global.Nbr_compil--; /* Démarrage failed */
-             g_free(info);
-           }
-          g_mutex_unlock ( &Global.Nbr_compil_mutex );
-        }
-       else { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': memory error.", tech_id ); }
-       plugins = g_list_next(plugins);
-     }
-    g_list_free(PluginsArray);
-    pthread_attr_destroy ( &attr );
+    return(queued);
   }
 /******************************************************************************************************************************/
-/* DLS_Compil_with_pattern: Traduction de tous les DLS du domain ayant un pattern inside                                      */
+/* DLS_Compil_with_pattern: Met en file les DLS du domaine dont le source contient le pattern                                */
 /* Entrée: le domain, le pattern                                                                                              */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
@@ -400,12 +362,15 @@ end:
                                 "SELECT dls_id, tech_id FROM dls AS d WHERE d.sourcecode LIKE '%%%s:%%' ",
                                 pattern );
     if (retour)
-     { gint nbr_plugin = Json_get_int ( pluginsNode, "nbr_plugins" );
-       Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "Start compiling %03d plugins (with pattern'%s').", nbr_plugin, pattern );
-       gint compil_top = Global.Top;
-       DLS_Compil_with_array ( domain, token, Json_get_array ( pluginsNode, "plugins" ) );
-       while(Global.Nbr_compil) sched_yield();                                             /* Attente de toutes les compilations */
-       Info ( __func__, "dls", domain->uuid, LOG_INFO, "Compil %03d plugins in %06.1fs", nbr_plugin, (Global.Top - compil_top)/10.0 );
+     { JsonArray *array = Json_get_array ( pluginsNode, "plugins" );
+       if (!array)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Unable to prepare plugin list for pattern '%s'", pattern ); }
+       else
+        { guint nbr_plugin = json_array_get_length ( array );
+          guint queued = DLS_Compil_with_array ( domain, token, array );
+          Info ( __func__, "dls", domain->uuid, LOG_INFO, "Queued %u/%u plugins for pattern '%s'.",
+                 queued, nbr_plugin, pattern );
+        }
      } else Info ( __func__, "dls", domain->uuid, LOG_ERR, "Database Error searching for plugins. Compil aborted." );
     Json_unref ( pluginsNode );
   }
@@ -809,7 +774,7 @@ end:
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void Dls_compil_pool_worker ( gpointer data, gpointer user_data )
-  { struct DLS_COMPIL_THREAD_INFO *info = data;
+  { struct DLS_COMPIL_POOL_TASK *info = data;
     (void)user_data;
 
     g_atomic_int_inc ( &Global.dls_compil_pool_busy );
@@ -866,31 +831,12 @@ end:
      }
 
     guint selected = json_array_get_length ( array );
-    gboolean submission_failed = FALSE;
     Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "Start compiling %u plugins (with dls_package_id=%d).",
            selected, dls_package_id );
-
-    for (guint index = 0; index < selected; index++)
-     { JsonNode *plugin = json_array_get_element ( array, index );
-       struct DLS_COMPIL_THREAD_INFO *info = g_try_malloc0 ( sizeof ( struct DLS_COMPIL_THREAD_INFO ) );
-       if (!info)
-        { submission_failed = TRUE;
-          Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to allocate compilation task",
-                 Json_get_string ( plugin, "tech_id" ) );
-          continue;
-        }
-       info->domain = domain;
-       info->token = json_node_ref ( token );
-       info->pluginNode = json_node_ref ( plugin );
-       if (!Run_thread_pool_push ( Global.dls_compil_pool, info ))
-        { /* The unlimited GLib pool still queues the task when creating a worker fails. */
-          submission_failed = TRUE;
-          Info ( __func__, "dls", domain->uuid, LOG_ERR, "Unable to start a compilation worker; task remains queued" );
-        }
-     }
+    guint queued = DLS_Compil_with_array ( domain, token, array );
 
     Json_unref ( plugins );
-    if (submission_failed)
+    if (queued != selected)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Compilation partially queued; check API logs", NULL ); }
     else Http_Send_json_response ( msg, SOUP_STATUS_OK, "Compiling All D.L.S", NULL );
   }
@@ -1047,13 +993,27 @@ end:
     gchar *tech_id = Json_get_string ( request, "tech_id" );
     if (!String_is_valid_tech_id ( tech_id ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid tech_id", NULL ); return; }
+    if (!Global.dls_compil_pool)
+     { Http_Send_json_response ( msg, SOUP_STATUS_SERVICE_UNAVAILABLE, "DLS compilation pool is unavailable", NULL ); return; }
+
+    gchar *tech_id_safe = Normaliser_chaine ( tech_id );
+    if (!tech_id_safe)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Unable to normalize tech_id", NULL ); return; }
     JsonNode *plugin = Json_create ();
-    if (!plugin) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
-    Dls_Compil_one ( domain, NULL, plugin );
-    if (!Json_has_member ( plugin, "compil_status" ) || !Json_get_bool ( plugin, "compil_status" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "DLS compilation failed", NULL ); }
+    if (!plugin)
+     { g_free ( tech_id_safe );
+       Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+
+    gboolean found = DB_Read ( domain, plugin, NULL, "SELECT dls_id, tech_id FROM dls WHERE tech_id='%s'", tech_id_safe );
+    if (!found)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, NULL ); }
+    else if (!Json_has_member ( plugin, "dls_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "DLS plugin not found", NULL ); }
+    else if (!Dls_compil_pool_push ( domain, NULL, plugin ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Unable to queue DLS compilation", NULL ); }
     else
-     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS compiled", NULL ); }
+     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS compilation queued", NULL ); }
+    g_free ( tech_id_safe );
     Json_unref ( plugin );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

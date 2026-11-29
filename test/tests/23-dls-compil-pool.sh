@@ -26,6 +26,7 @@ LOCK_PID=""
 SINGLE_PID=""
 VALID_PID=""
 INVALID_PID=""
+PATTERN_PID=""
 TEMP_FILES=()
 FIXTURES_CREATED=false
 TRIGGER_CREATED=false
@@ -105,6 +106,7 @@ cleanup() {
     [[ -n "${SINGLE_PID}" ]] && wait "${SINGLE_PID}" 2>/dev/null
     [[ -n "${VALID_PID}" ]] && wait "${VALID_PID}" 2>/dev/null
     [[ -n "${INVALID_PID}" ]] && wait "${INVALID_PID}" 2>/dev/null
+    [[ -n "${PATTERN_PID}" ]] && wait "${PATTERN_PID}" 2>/dev/null
     if [[ "${TRIGGER_CREATED}" == true ]]; then
         db_domain_query "DROP TRIGGER IF EXISTS \`${TRIGGER_NAME}\`;" >/dev/null
     fi
@@ -459,6 +461,72 @@ else
 fi
 if db_domain_query "DROP TRIGGER IF EXISTS \`${TRIGGER_NAME}\`;" >/dev/null; then
     TRIGGER_CREATED=false
+fi
+
+# A bit rename must only enqueue the source-pattern recompilation.
+db_domain_query "UPDATE dls SET sourcecode=CONCAT('/* ', tech_id, ':POOL_GUARD */') WHERE tech_id='${SOURCE_ID}';" >/dev/null
+SOURCE_PATTERN_MATCHES=$(db_domain_query "SELECT COUNT(*) FROM dls WHERE sourcecode LIKE '%${SOURCE_ID}:%';")
+SOURCE_COMPIL_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='${SOURCE_ID}';")
+SOURCE_PATTERN_OUTPUT=$(mktemp)
+TEMP_FILES+=("${SOURCE_PATTERN_OUTPUT}")
+db_domain_query "START TRANSACTION;
+                 SELECT syn_motif_id FROM syns_motifs WHERE dls_id=${SOURCE_DLS_ID} FOR UPDATE;
+                 DO GET_LOCK('${LOCK_NAME}', 1); DO SLEEP(10);
+                 COMMIT; DO RELEASE_LOCK('${LOCK_NAME}');" >/dev/null &
+LOCK_PID=$!
+if ! wait_db_lock; then
+    _test_start
+    _test_fail "Verrouillage du motif pour le renommage asynchrone" "Verrou SQL indisponible"
+    print_suite_summary "Suite 23 - Pool de compilation DLS"
+    exit 1
+fi
+
+(
+    PATTERN_RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+        "{\"tech_id\":\"${SOURCE_ID}\",\"old_acronyme\":\"POOL_GUARD\",\"new_acronyme\":\"POOL_GUARD_RENAMED\"}")
+    refresh_last_http_code
+    printf '%s\n%s\n' "${LAST_HTTP_CODE}" "${PATTERN_RESPONSE}" >"${SOURCE_PATTERN_OUTPUT}"
+) &
+PATTERN_PID=$!
+PATTERN_BLOCKED=false
+if wait_source_updates 1; then
+    PATTERN_BLOCKED=true
+fi
+for ((i=0; i<30; i++)); do
+    [[ -s "${SOURCE_PATTERN_OUTPUT}" ]] && break
+    sleep 0.1
+done
+PATTERN_LOCK_HELD=$(db_domain_query "SELECT IS_USED_LOCK('${LOCK_NAME}') IS NOT NULL;")
+PATTERN_HTTP_CODE=$(sed -n '1p' "${SOURCE_PATTERN_OUTPUT}")
+_test_start
+if [[ "${SOURCE_PATTERN_MATCHES}" == "1" && "${PATTERN_BLOCKED}" == true &&
+      "${PATTERN_LOCK_HELD}" == "1" && "${PATTERN_HTTP_CODE}" == "200" ]]; then
+    _test_pass "Bit rename returns while its pattern-matched compilation is blocked"
+else
+    _test_fail "Bit rename waited for the pattern-matched compilation" \
+        "matches=${SOURCE_PATTERN_MATCHES}, blocked=${PATTERN_BLOCKED}, lock=${PATTERN_LOCK_HELD}, response=$(cat "${SOURCE_PATTERN_OUTPUT}")"
+fi
+
+wait "${LOCK_PID}"
+LOCK_PID=""
+wait "${PATTERN_PID}" 2>/dev/null
+PATTERN_PID=""
+if ! wait_pool_idle; then
+    _test_start
+    _test_fail "Compilation after asynchronous bit rename" "Pool still active"
+else
+    SOURCE_COMPIL_AFTER=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='${SOURCE_ID}';")
+    SOURCE_COMPIL_RESULT=$(db_domain_query "SELECT compil_status=1 AND error_count=0 AND compil_user='Admin Test'
+                                            FROM dls WHERE tech_id='${SOURCE_ID}';")
+    _test_start
+    if [[ "${PATTERN_HTTP_CODE}" == "200" &&
+          "${SOURCE_COMPIL_AFTER}" == "$((SOURCE_COMPIL_BEFORE + 1))" &&
+          "${SOURCE_COMPIL_RESULT}" == "1" ]]; then
+        _test_pass "Pattern-matched plugin compiles in the shared pool with its user token"
+    else
+        _test_fail "Pattern-matched plugin compilation result" \
+            "http=${PATTERN_HTTP_CODE}, nbr_compil=${SOURCE_COMPIL_AFTER}, result=${SOURCE_COMPIL_RESULT}"
+    fi
 fi
 
 CONFIG_FILE=$(mktemp)

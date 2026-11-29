@@ -545,13 +545,108 @@ for add_route in di ci do ai ao mono bi watchdog horloge; do
     assert_http_status 400 "POST /run/agent/add/${add_route} sans champs requis → HTTP 400"
 done
 
-RESPONSE=$(api_call_agent POST "/run/dls/compil" \
-    "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
-    "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
-assert_http_status 200 "DLS agent can regenerate a compatible plugin"
+DLS_COMPIL_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='TEST_DLS';")
+DLS_COMPIL_LOCK="RUN_DLS_COMPIL_$$"
+DLS_LOCK_PID=""
+DLS_HTTP_PID=""
+DLS_RELOAD_PID=""
+DLS_HTTP_OUTPUT=$(mktemp)
+DLS_RELOAD_CAPTURE=$(mktemp)
+db_domain_query "START TRANSACTION;
+                 SELECT dls_id FROM dls WHERE tech_id='TEST_DLS' FOR UPDATE;
+                 DO GET_LOCK('${DLS_COMPIL_LOCK}', 1); DO SLEEP(5);
+                 COMMIT; DO RELEASE_LOCK('${DLS_COMPIL_LOCK}');" >/dev/null &
+DLS_LOCK_PID=$!
+DLS_LOCK_READY=false
+for ((i=0; i<100; i++)); do
+    if [[ "$(db_domain_query "SELECT IS_USED_LOCK('${DLS_COMPIL_LOCK}') IS NOT NULL;")" == "1" ]]; then
+        DLS_LOCK_READY=true
+        break
+    fi
+    sleep 0.1
+done
+
+if command -v mosquitto_sub >/dev/null 2>&1; then
+    mosquitto_sub -h 127.0.0.1 -p "${MQTT_PORT:-11883}" \
+        -t "${TEST_DOMAIN_UUID}/DLS/RELOAD/TEST_DLS" -C 1 -W 20 \
+        >"${DLS_RELOAD_CAPTURE}" 2>/dev/null &
+    DLS_RELOAD_PID=$!
+    sleep 0.2
+fi
+
+(
+    DLS_COMPIL_RESPONSE=$(api_call_agent POST "/run/dls/compil" \
+        "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
+        "{\"tech_id\":\"TEST_DLS\",\"dls_abi_version\":${DLS_ABI}}")
+    refresh_last_http_code
+    printf '%s\n%s\n' "${LAST_HTTP_CODE}" "${DLS_COMPIL_RESPONSE}" >"${DLS_HTTP_OUTPUT}"
+) &
+DLS_HTTP_PID=$!
+
+for ((i=0; i<30; i++)); do
+    [[ -s "${DLS_HTTP_OUTPUT}" ]] && break
+    sleep 0.1
+done
+DLS_LOCK_STILL_HELD=$(db_domain_query "SELECT IS_USED_LOCK('${DLS_COMPIL_LOCK}') IS NOT NULL;")
+DLS_COMPIL_HTTP_CODE=$(sed -n '1p' "${DLS_HTTP_OUTPUT}")
+DLS_COMPIL_RESPONSE=$(sed -n '2p' "${DLS_HTTP_OUTPUT}")
+_test_start
+if [[ "${DLS_LOCK_READY}" == true && "${DLS_LOCK_STILL_HELD}" == "1" &&
+      "${DLS_COMPIL_HTTP_CODE}" == "200" ]] &&
+   echo "${DLS_COMPIL_RESPONSE}" | jq -e '.api_result == "DLS compilation queued"' >/dev/null 2>&1; then
+    _test_pass "DLS agent compilation returns while the compiler is blocked on SQL"
+else
+    _test_fail "DLS agent compilation was not queued asynchronously" \
+        "lock_ready=${DLS_LOCK_READY}, lock_held=${DLS_LOCK_STILL_HELD}, response=$(cat "${DLS_HTTP_OUTPUT}")"
+fi
+
+wait "${DLS_LOCK_PID}" 2>/dev/null
+wait "${DLS_HTTP_PID}" 2>/dev/null
+DLS_LOCK_PID=""
+DLS_HTTP_PID=""
+_test_start
+if [[ "${DLS_COMPIL_HTTP_CODE}" == "200" ]]; then
+    _test_pass "DLS agent compilation request accepted"
+else
+    _test_fail "DLS agent compilation request" "attendu: 200, reçu: ${DLS_COMPIL_HTTP_CODE}"
+fi
+
+DLS_POOL_IDLE=false
+for ((i=0; i<150; i++)); do
+    DLS_POOL_STATUS=$(curl -fsS --max-time 2 \
+        -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+        -H "X-ABLS-DOMAIN: ${TEST_DOMAIN_UUID}" "${API_URL}/status" 2>/dev/null) || DLS_POOL_STATUS=""
+    DLS_COMPIL_AFTER=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='TEST_DLS';")
+    if [[ "${DLS_COMPIL_AFTER}" -gt "${DLS_COMPIL_BEFORE}" ]] &&
+       echo "${DLS_POOL_STATUS}" | jq -e '.dls_compil_pool_busy == 0 and .dls_compil_pool_queued == 0' >/dev/null 2>&1; then
+        DLS_POOL_IDLE=true
+        break
+    fi
+    sleep 0.1
+done
+if [[ -n "${DLS_RELOAD_PID}" ]]; then
+    wait "${DLS_RELOAD_PID}" 2>/dev/null
+fi
+_test_start
+if [[ "${DLS_POOL_IDLE}" == true ]]; then
+    _test_pass "Queued DLS plugin compilation completed"
+else
+    _test_fail "Queued DLS plugin compilation did not complete" "status=${DLS_POOL_STATUS}"
+fi
+if [[ -n "${DLS_RELOAD_PID}" ]]; then
+    _test_start
+    if [[ -s "${DLS_RELOAD_CAPTURE}" ]] &&
+       jq -e '.tech_id == "TEST_DLS"' "${DLS_RELOAD_CAPTURE}" >/dev/null 2>&1; then
+        _test_pass "Successful agent compilation publishes DLS/RELOAD/TEST_DLS"
+    else
+        _test_fail "DLS reload message missing or unexpected" "$(cat "${DLS_RELOAD_CAPTURE}")"
+    fi
+fi
+rm -f -- "${DLS_HTTP_OUTPUT}" "${DLS_RELOAD_CAPTURE}"
+
 RESPONSE=$(api_call_agent POST "/run/dls/load" \
     "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
-assert_http_status 200 "Regenerated DLS metadata is available"
+assert_http_status 200 "Compiled DLS metadata is available"
 _test_start
 if echo "${RESPONSE}" | jq -e --arg abi "${DLS_ABI}" \
     '.codec | contains("#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != \($abi)") and contains("guint abi_version (void)") and contains("gchar *compil_date (void)")' >/dev/null; then

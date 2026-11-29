@@ -63,8 +63,6 @@
     gint ia_ollama_busy;                                    /* 1 si une génération Ollama est en cours (accès atomique) */
     struct ABLS_RUN_POOL *dls_compil_pool;
     gint dls_compil_pool_busy;
-    GMutex Nbr_compil_mutex;                                                    /* Mutex sur le nombre de compil en parallele */
-    gint Nbr_compil;                                                                        /* Nombre de compile en parallele */
    };
 
  struct HTTP_REQUEST_CONTEXT
