@@ -109,7 +109,7 @@
 
 %%
 fichier: listeDefinitions listeInstr
-                {{ gchar *Start_Go = " void Go ( struct DLS_PLUGIN *vars )\n"
+                {{ gchar *Start_Go = " void Go ( struct DLS_PLUGIN *plugin )\n"
                                      "  {\n";
                    Emettre( scan_instance, Start_Go );
                    if($2) { Emettre( scan_instance, $2 ); g_free($2); }
@@ -172,7 +172,7 @@ listeInstr:     une_instr listeInstr
                       $$ = New_chaine( taille );
                       g_snprintf( $$, taille,
                                   "/* -%06d----------une_instr FLOAT-------*/\n"
-                                  "vars->num_ligne = %d;\n"
+                                  "plugin->num_ligne = %d;\n"
                                   " { gdouble local_result=%s;\n"
                                   "   %s\n"
                                   " }\n%s", taille, $1->line_number, $1->condition->chaine, $1->actions->alors, ($2 ? $2 : "/**/") );
@@ -185,7 +185,7 @@ listeInstr:     une_instr listeInstr
                          $$ = New_chaine( taille );
                          g_snprintf( $$, taille,
                                      "/* -%06d-------------une_instr différée----------*/\n"
-                                     "vars->num_ligne = %d;\n"
+                                     "plugin->num_ligne = %d;\n"
                                      " { static gint prev_state = -1;\n"
                                      "   static gboolean counting_on=FALSE;\n"
                                      "   static gboolean counting_off=FALSE;\n"
@@ -221,7 +221,7 @@ listeInstr:     une_instr listeInstr
                          $$ = New_chaine( taille );
                          g_snprintf( $$, taille,
                                      "/* -%06d------ une_instr BOOL--------*/\n"
-                                     "vars->num_ligne = %d;\n"
+                                     "plugin->num_ligne = %d;\n"
                                      " { static gint prev_state = -1;\n"
                                      "   if (%s)\n"
                                      "    {\n"
@@ -288,7 +288,7 @@ listeCase:      T_PIPE une_instr listeCase
                       gint taille = $2->actions->taille_alors+$2->actions->taille_sinon+$2->condition->taille+256 + strlen(suite);
                       $$ = New_chaine( taille );
                       g_snprintf( $$, taille,
-                                  "vars->num_ligne = %d; /* CASE INSIDE */\n"
+                                  "plugin->num_ligne = %d; /* CASE INSIDE */\n"
                                   "if(%s)\n { %s }\nelse\n { %s\n%s }\n",
                                    $2->line_number, $2->condition->chaine, $2->actions->alors,
                                   ($2->actions->sinon ? $2->actions->sinon : "/* no action sinon */"), suite );
@@ -485,7 +485,7 @@ unite:          barre un_alias liste_options
                 }}
                 | T_START
                 {{ $$ = New_condition( TRUE, 20 );
-                   if ($$) g_snprintf( $$->chaine, $$->taille, "(vars->restart)" );
+                   if ($$) g_snprintf( $$->chaine, $$->taille, "(plugin->restart)" );
                 }}
                 | T_TRUE
                 {{ $$ = New_condition( TRUE, 5 );

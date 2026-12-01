@@ -655,5 +655,15 @@ else
     _test_fail "Generated C missing ABI or date" "${RESPONSE}"
 fi
 
+# Les corps générés (actions, init des visuels/BI groupés) référencent 'vars' :
+# Go et Init doivent donc déclarer leur paramètre sous ce nom, sinon gcc échoue sur l'agent.
+_test_start
+if echo "${RESPONSE}" | jq -e \
+    '.codec | contains("void Go ( struct DLS_PLUGIN *vars )") and contains("void Init ( struct DLS_PLUGIN *vars )")' >/dev/null; then
+    _test_pass "Generated Go and Init declare the 'vars' parameter used by their bodies"
+else
+    _test_fail "Generated Go/Init parameter is not named 'vars'" "${RESPONSE}"
+fi
+
 print_suite_summary "Suite 22 - Endpoints /run/* (Agent HMAC)"
 [[ ${TESTS_FAILED} -eq 0 ]]

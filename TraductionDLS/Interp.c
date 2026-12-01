@@ -993,7 +993,7 @@ end:
           liste = liste->next;
         }
        if (first_of_group)
-        { g_snprintf ( chaine, sizeof(chaine), " )\n  { Dls_data_BI_set ( vars, _%s_%s, TRUE ); }\n",
+        { g_snprintf ( chaine, sizeof(chaine), " )\n  { Dls_data_BI_set ( plugin, _%s_%s, TRUE ); }\n",
                     first_of_group->tech_id, first_of_group->acronyme );
           Emettre ( Dls_scanner->scan_instance, chaine );
         }
