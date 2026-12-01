@@ -469,8 +469,8 @@ assert_http_status 200 "POST /dls/compil Watchdog → HTTP 200"
 DLS_WATCHDOG_ERROR_COUNT=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
 DLS_WATCHDOG_CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
 DLS_WATCHDOG_ERRORLOG=$(db_domain_query "SELECT errorlog FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
-DLS_WATCHDOG_TRUE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( vars, _TEST_DLS_WD_TEST, TRUE, 600 )' | wc -l || true)
-DLS_WATCHDOG_FALSE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( vars, _TEST_DLS_WD_TEST, FALSE, 0 )' | wc -l || true)
+DLS_WATCHDOG_TRUE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( plugin, _TEST_DLS_WD_TEST, TRUE, 600 )' | wc -l || true)
+DLS_WATCHDOG_FALSE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( plugin, _TEST_DLS_WD_TEST, FALSE, 0 )' | wc -l || true)
 _test_start
 if [[ "${DLS_WATCHDOG_ERROR_COUNT}" == "0" &&
       "${DLS_WATCHDOG_TRUE_CALLS}" -eq 4 &&

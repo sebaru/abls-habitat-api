@@ -246,7 +246,7 @@
 
     gint debug = Get_option_entier ( alias->options, T_DEBUG,  0 );
     if (debug)
-     { g_snprintf( complement, sizeof(complement), "   if (plugin->debug) Dls_data_MESSAGE_set ( plugin, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
+     { g_snprintf( complement, sizeof(complement), "   if (plugin->is_monitored) Dls_data_MESSAGE_set ( plugin, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
     else
      { g_snprintf( complement, sizeof(complement), "   Dls_data_MESSAGE_set ( plugin, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
     g_strlcat ( action->alors, complement, taille_alors );

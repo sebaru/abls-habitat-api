@@ -29,7 +29,7 @@
  #define _DLS_H_
 
  /* Must match the DLS ABI supported by abls-agent-dls. */
- #define DLS_ABI_VERSION 2
+ #define DLS_ABI_VERSION 3
 
  #define DLS_MONITOR_WATCHER_TTL 300     /* 30 secondes sans keepalive du navigateur et l'observateur est oublié (en top 10Hz) */
  #define ARCHIVE_NONE           0
