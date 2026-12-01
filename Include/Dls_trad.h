@@ -37,6 +37,7 @@
   { void *scan_instance;
     struct DOMAIN *domain;
     JsonNode *PluginNode;
+    gboolean dry_run;
     gchar *Error;
     gchar *Buffer;
     gint buffer_used;

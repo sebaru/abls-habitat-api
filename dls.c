@@ -205,7 +205,7 @@ end:
 /* Entrée: les elements de la traduction                                                                                      */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- void Dls_Compil_one ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin )
+ void Dls_Compil_one ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin, gboolean dry_run )
   { if (!domain || !plugin || !Json_has_member ( plugin, "tech_id" ))
      { Info ( __func__, "dls", domain ? domain->uuid : NULL, LOG_ERR, "Invalid plugin compilation context" ); return; }
 
@@ -217,7 +217,8 @@ end:
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Error when applying package / sourcode. Dropping.", tech_id ); return; }
 
     Dls_Apply_params ( domain, plugin );
-    Dls_traduire_plugin ( domain, plugin );                /* Le résultat de la traduction est dans le pluginNode directement */
+    Dls_traduire_plugin ( domain, plugin, dry_run );       /* Le résultat de la traduction est dans le pluginNode directement */
+    if (dry_run) return;
     if (!Dls_save_plugin ( domain, token, plugin ))
      { Json_add_bool ( plugin, "compil_status", FALSE ); return; }
 
@@ -778,7 +779,7 @@ end:
     (void)user_data;
 
     g_atomic_int_inc ( &Global.dls_compil_pool_busy );
-    Dls_Compil_one ( info->domain, info->token, info->pluginNode );
+    Dls_Compil_one ( info->domain, info->token, info->pluginNode, FALSE );
     Json_unref ( info->pluginNode );
     Json_unref ( info->token );
     g_free ( info );
@@ -852,6 +853,7 @@ end:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
+    gboolean dry_run = Json_get_bool ( request, "dry_run" );
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     JsonNode *PluginNode = Http_json_node_create ( msg );
@@ -876,7 +878,7 @@ end:
     tech_id = Json_get_string ( PluginNode, "tech_id" );
     if (Json_has_member ( request, "sourcecode" ))                                       /* Recopie du sourcecode s'il existe */
      { Json_add_string ( PluginNode, "sourcecode", Json_get_string ( request, "sourcecode" ) ); }
-    Dls_Compil_one ( domain, token, PluginNode );                                       /* Compilation du plugin en parametre */
+    Dls_Compil_one ( domain, token, PluginNode, dry_run );                              /* Compilation du plugin en parametre */
 
 /************************************************** S'agit-il d'un package ? **************************************************/
     JsonNode *RootNode = Http_json_node_create( msg );                                               /* RootNode for response */
@@ -890,6 +892,7 @@ end:
     Json_add_string ( RootNode, "errorlog",      Json_get_string ( PluginNode, "errorlog" ) );
     Json_add_int    ( RootNode, "error_count",   Json_get_int    ( PluginNode, "error_count" ) );
     Json_add_int    ( RootNode, "warning_count", Json_get_int    ( PluginNode, "warning_count" ) );
+    if (dry_run) Json_add_bool ( RootNode, "dry_run", TRUE );
 
     if (!compil_status)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Compil Failed", RootNode ); goto end; }
@@ -897,10 +900,14 @@ end:
     if (Json_get_int ( PluginNode, "error_count" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Error found", RootNode ); goto end; }
 
-    Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK (in %06.1fs), sending Compil Order to Master Agent", tech_id, compil_time/10.0 );
-    Audit_log ( domain, token, "DLS", "Plugin '%s' compiled successfully", tech_id );
+    if (dry_run)
+     { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Dry run parsing OK (in %06.1fs)", tech_id, compil_time/10.0 ); }
+    else
+     { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK (in %06.1fs), sending Compil Order to Master Agent", tech_id, compil_time/10.0 );
+       Audit_log ( domain, token, "DLS", "Plugin '%s' compiled successfully", tech_id );
+     }
     Http_Send_json_response ( msg, SOUP_STATUS_OK,
-                              ( Json_get_int ( PluginNode, "warning_count" ) ? "Warning found" : "Traduction OK" ),
+                              ( Json_get_int ( PluginNode, "warning_count" ) ? "Warning found" : (dry_run ? "Dry run OK" : "Traduction OK") ),
                               RootNode );
 end:
     Json_unref ( PluginNode );

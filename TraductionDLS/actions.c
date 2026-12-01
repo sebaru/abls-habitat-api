@@ -192,25 +192,33 @@
 /******************************************************************************************************************************/
  static gboolean Check_libelle_dynamique ( void *scan_instance, struct DLS_TRAD *Dls_scanner,
                                            struct ALIAS *alias, const gchar *libelle )
-  { if (!libelle || !g_utf8_strchr ( libelle, -1, '$' )) return(TRUE);
+  { if (!libelle) return(TRUE);
 
     const gchar *curseur = libelle;
-    while ( (curseur = g_utf8_strchr ( curseur, -1, '$' )) )
+    for ( ; (curseur = g_utf8_strchr ( curseur, -1, '$' )); curseur++ )
      { gchar tech_id[33], acronyme[65];
        memset ( tech_id,  0, sizeof(tech_id)  );
        memset ( acronyme, 0, sizeof(acronyme) );
-       if ( sscanf ( curseur, "$%32[^:]:%64[a-zA-Z0-9_]", tech_id, acronyme ) == 2 )
-        { JsonNode *result = Rechercher_DICO ( Dls_scanner->domain, tech_id, acronyme );
-          if (!result || !Json_has_member ( result, "classe" ))
-           { if (result) Json_unref ( result );
-             Emettre_erreur_new ( scan_instance,
-                                  "'%s:%s': le bit interne '%s:%s' n'existe pas dans le dictionnaire",
-                                  alias->tech_id, alias->acronyme, tech_id, acronyme );
-             return(FALSE);
+       if ( sscanf ( curseur, "$%32[^:]:%64[a-zA-Z0-9_]", tech_id, acronyme ) != 2 ) continue;
+
+       if (Dls_scanner->dry_run && !strcmp ( tech_id, Json_get_string ( Dls_scanner->PluginNode, "tech_id" ) ))
+        { GSList *aliases = Dls_scanner->Alias;
+          while (aliases)
+           { struct ALIAS *candidate = aliases->data;
+             if (!strcmp ( candidate->tech_id, tech_id ) && !strcmp ( candidate->acronyme, acronyme )) break;
+             aliases = g_slist_next ( aliases );
            }
-          Json_unref ( result );
+          if (aliases) continue;
         }
-       curseur++;
+
+       JsonNode *result = Rechercher_DICO ( Dls_scanner->domain, tech_id, acronyme );
+       if (result && Json_has_member ( result, "classe" ))
+        { Json_unref ( result ); continue; }
+       if (result) Json_unref ( result );
+       Emettre_erreur_new ( scan_instance,
+                            "'%s:%s': le bit interne '%s:%s' n'existe pas dans le dictionnaire",
+                            alias->tech_id, alias->acronyme, tech_id, acronyme );
+       return(FALSE);
      }
     return(TRUE);
   }

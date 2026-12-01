@@ -44,6 +44,17 @@ user with access level 6 or higher in the domain identified by the
 On shutdown the API waits for queued and running pool tasks before disconnecting
 MQTT and the domains.
 
+## DLS compilation dry run
+
+`POST /dls/compil` accepts `"dry_run": true` to parse a source without saving it
+or updating compilation metadata, mnemonics, parameters, mappings, or motifs.
+The response contains the usual syntax diagnostics and `"dry_run": true`.
+When `sourcecode` is supplied, that draft is checked even if the plugin uses a
+package. The dry run does not commit to Git or send reload/remap messages; it
+still reads the plugin configuration, parameters, and dictionary entries
+needed for validation. Omitting `dry_run` preserves the normal compilation
+behavior.
+
 ## Log facilities
 
 `GET /log/facility/list` lists the domain's facility catalogue. It requires

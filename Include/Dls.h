@@ -76,7 +76,7 @@
  extern void RUN_DLS_LOAD_request_get ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *url_param );
  extern void RUN_DLS_COMPIL_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request );
  extern void Dls_Send_Reload_to_master ( struct DOMAIN *domain, gchar *tech_id );
- extern void Dls_Compil_one ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin );
+ extern void Dls_Compil_one ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin, gboolean dry_run );
  extern gboolean Dls_create_agent_plugin ( struct DOMAIN *domain, gchar *tech_id, gchar *description, gchar *agent_classe );
  extern gboolean Dls_remove_plugin ( struct DOMAIN *domain, gchar *tech_id );
  extern void DLS_PARAMS_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param );
@@ -89,7 +89,7 @@
  extern void DLS_PACKAGE_ADD_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern void DLS_PACKAGE_DELETE_request ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern gboolean Dls_Apply_package ( struct DOMAIN *domain, JsonNode *PluginNode );
- extern void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode );
+ extern void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode, gboolean dry_run );
  extern gboolean Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode );
  extern gint Traduire_DLS( gchar *tech_id );                                                                 /* Dans Interp.c */
  extern gboolean Mnemo_auto_create_BI ( struct DOMAIN *domain, gboolean deletable, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gint groupe );

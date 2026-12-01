@@ -76,6 +76,83 @@ else
 fi
 
 # =============================================================================
+# TEST: POST /dls/compil - Dry run sans persistance
+# =============================================================================
+log_info "Test: POST /dls/compil - dry run sans persistance"
+DRY_RUN_SOURCE=$'#define DRYRUN_DI <-> _DI (libelle="Dry run");\n#define DRYRUN_MSG <-> _MSG (libelle="$TEST_DLS:DRYRUN_DI");\n#param DRYRUN_PARAM (defaut=1);\n-DRYRUN_DI -> DRYRUN_MSG;\n'
+DRY_RUN_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DRY_RUN_SOURCE}" \
+    '{tech_id:$tech_id,sourcecode:$sourcecode,dry_run:true}')
+DRY_RUN_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
+    (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_DI'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_PARAM'),
+    (SELECT COALESCE(SUM(used),0) FROM mnemos_DI WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM msgs WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM syns_motifs WHERE dls_id=d.dls_id))
+    FROM dls AS d WHERE tech_id='TEST_DLS';")
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DRY_RUN_PAYLOAD}")
+assert_http_status 200 "POST /dls/compil dry_run valide → HTTP 200"
+_test_start
+if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .error_count == 0' >/dev/null 2>&1; then
+    _test_pass "Dry run valide aussi un libellé dynamique vers un mnémonique local"
+else
+    _test_fail "Dry run valide retourne une erreur" "${RESPONSE}"
+fi
+DRY_RUN_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
+    (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_DI'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_PARAM'),
+    (SELECT COALESCE(SUM(used),0) FROM mnemos_DI WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM msgs WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM syns_motifs WHERE dls_id=d.dls_id))
+    FROM dls AS d WHERE tech_id='TEST_DLS';")
+_test_start
+if [[ "${DRY_RUN_AFTER}" == "${DRY_RUN_BEFORE}" ]]; then
+    _test_pass "Dry run ne modifie ni résultat compilé, ni mnémoniques, ni paramètres"
+else
+    _test_fail "Dry run a modifié la base" "avant='${DRY_RUN_BEFORE}', après='${DRY_RUN_AFTER}'"
+fi
+
+INVALID_DRY_RUN_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" '{tech_id:$tech_id,dry_run:"true"}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${INVALID_DRY_RUN_PAYLOAD}")
+assert_http_status 400 "POST /dls/compil refuse un dry_run non booléen"
+
+DRY_RUN_INVALID_SOURCE=$'#define DRYRUN_ERROR_DI <-> _DI (libelle="Dry run error");\n#param DRYRUN_ERROR_PARAM (defaut=1);\n@\n'
+DRY_RUN_INVALID_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DRY_RUN_INVALID_SOURCE}" \
+    '{tech_id:$tech_id,sourcecode:$sourcecode,dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DRY_RUN_INVALID_PAYLOAD}")
+assert_http_status 200 "POST /dls/compil dry_run syntaxe invalide → HTTP 200"
+_test_start
+if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .error_count > 0' >/dev/null 2>&1; then
+    _test_pass "Dry run retourne les erreurs de syntaxe"
+else
+    _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"
+fi
+DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
+    (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
+    (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_DI'),
+    (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_ERROR_PARAM'),
+    (SELECT COALESCE(SUM(used),0) FROM mnemos_DI WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM msgs WHERE tech_id='TEST_DLS'),
+    (SELECT COALESCE(SUM(used),0) FROM syns_motifs WHERE dls_id=d.dls_id))
+    FROM dls AS d WHERE tech_id='TEST_DLS';")
+_test_start
+if [[ "${DRY_RUN_ERROR_AFTER}" == "${DRY_RUN_BEFORE}" ]]; then
+    _test_pass "Une erreur après des déclarations partielles ne modifie pas la base"
+else
+    _test_fail "Le dry run en erreur a modifié la base" "avant='${DRY_RUN_BEFORE}', après='${DRY_RUN_ERROR_AFTER}'"
+fi
+
+# =============================================================================
 # TEST: POST /dls/set - Modification meta avec paramètres obligatoires
 # =============================================================================
 log_info "Test: POST /dls/set - modification metadata avec paramètres obligatoires"

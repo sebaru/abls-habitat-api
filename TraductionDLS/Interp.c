@@ -244,13 +244,15 @@
         }
        case T_BISTABLE:
         { gint groupe = Get_option_entier ( alias->options, T_GROUPE, 0 );
-          if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_BI ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle, groupe );
+          if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_BI ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle, groupe ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_BI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_MONOSTABLE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_MONO ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_MONO ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_MONO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -260,7 +262,8 @@
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
              gchar *map_sms = Get_option_chaine ( alias->options, T_MAP_SMS, NULL );
              if (map_sms) Json_add_bool ( Dls_scanner->PluginNode, "need_remap" , TRUE);
-             Mnemo_auto_create_DI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_DI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_DI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -269,7 +272,8 @@
        case T_DIGITAL_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_DO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_DO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_DO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -278,7 +282,8 @@
        case T_ANALOG_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_AO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_AO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -287,33 +292,38 @@
        case T_ANALOG_INPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_AI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_AI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_TEMPO:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_TEMPO ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_TEMPO ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_TEMPO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_HORLOGE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_HORLOGE_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_HORLOGE_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_HORLOGE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_REGISTRE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_REGISTRE ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
-                                                                                    Get_option_chaine( alias->options, T_UNITE, "unit" ) );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_REGISTRE ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
+                                          Get_option_chaine( alias->options, T_UNITE, "unit" ) ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_REGISTRE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_WATCHDOG:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_WATCHDOG_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_WATCHDOG_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_WATCHDOG *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -366,11 +376,13 @@
                 gdouble seuil_nth  = Get_option_double ( alias->options, T_SEUIL_NTH, 100 );
                 gint    nb_decimal = Get_option_entier ( alias->options, T_DECIMAL,   2   );
                 gint    rw         = Get_option_entier ( alias->options, T_RW,        0   );
-                Mnemo_auto_create_VISUEL ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->acronyme, libelle, forme, mode, couleur,
-                                           min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,
-                                           (input ? input->tech_id : ""), (input ? input->acronyme : ""), rw
-                                         );
-                Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->tech_id, alias->acronyme, Dls_scanner->visuel_place++ );
+                if (!Dls_scanner->dry_run)
+                 { Mnemo_auto_create_VISUEL ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->acronyme, libelle, forme, mode, couleur,
+                                              min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,
+                                              (input ? input->tech_id : ""), (input ? input->acronyme : ""), rw
+                                            );
+                   Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->tech_id, alias->acronyme, Dls_scanner->visuel_place++ );
+                 }
               }
              else
               { Emettre_erreur_new ( scan_instance, "'%s:%s': mode '%s' is not known for forme '%s'", alias->tech_id, alias->acronyme, mode, forme ); }
@@ -397,14 +409,16 @@
           break;
         }
        case T_CPT_IMP:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_CI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
-                                                                                       Get_option_chaine ( alias->options, T_UNITE, "fois" ) );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_CI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
+                                             Get_option_chaine ( alias->options, T_UNITE, "fois" ) ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_CI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_CPT_H:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_CH ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_CH ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_CH *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -430,8 +444,9 @@
           gint freeze = Get_option_entier ( alias->options, T_FREEZE, 0 );
           if (!freeze && g_utf8_strchr( libelle, -1, '$') && notif_sms) freeze = 864000; /* Freeze=1j par défaut si notif sms */
           gchar *audio_zone = Get_option_chaine ( alias->options, T_AUDIO_ZONE, "" );
-          Mnemo_auto_create_MSG ( Dls_scanner->domain, TRUE, alias->tech_id, alias->acronyme, libelle,
-                                  type, groupe, notif_sms, notif_chat, freeze, audio_zone );
+          if (!Dls_scanner->dry_run)
+           { Mnemo_auto_create_MSG ( Dls_scanner->domain, TRUE, alias->tech_id, alias->acronyme, libelle,
+                                     type, groupe, notif_sms, notif_chat, freeze, audio_zone ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_MESSAGE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -469,7 +484,8 @@
        goto end;
      }
 
-     Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, tech_id, acronyme, Dls_scanner->visuel_place++ );
+     if (!Dls_scanner->dry_run)
+      { Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, tech_id, acronyme, Dls_scanner->visuel_place++ ); }
 end:
     Json_unref ( result );
   }
@@ -486,15 +502,17 @@ end:
     gchar *defaut       = Get_option_chaine( options, T_DEFAUT, NULL );
     if (!defaut)
      { gint defaut_int = Get_option_entier( options, T_DEFAUT, 0 );
-       DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%d' "
-                                       "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
-                                        plugin_tech_id, acronyme, libelle_safe, defaut_int );
+       if (!Dls_scanner->dry_run)
+        { DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%d' "
+                                         "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
+                                          plugin_tech_id, acronyme, libelle_safe, defaut_int ); }
      }
     else
      { gchar *defaut_safe = Normaliser_chaine ( defaut );                                    /* Formatage correct des chaines */
-       DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%s' "
-                                       "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
-                                        plugin_tech_id, acronyme, libelle_safe, defaut_safe );
+       if (!Dls_scanner->dry_run)
+        { DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%s' "
+                                         "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
+                                          plugin_tech_id, acronyme, libelle_safe, defaut_safe ); }
        g_free(defaut_safe);
      }
     g_free(libelle_safe);
@@ -684,7 +702,7 @@ end:
 /* Entrée: le domaine d'application et le PluginNode                                                                          */
 /* Sortie: résultat dans le PluginNode                                                                                        */
 /******************************************************************************************************************************/
- void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode )
+ void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode, gboolean dry_run )
   { struct ALIAS *alias;
     GSList *liste;
 
@@ -698,28 +716,32 @@ end:
     Json_add_int ( PluginNode, "warning_count", 0 );
 
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Starting traduction.", plugin_tech_id );
-    DB_Write ( domain, "UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id='%s'", plugin_tech_id );
+    if (!dry_run)
+     { DB_Write ( domain, "UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id='%s'", plugin_tech_id ); }
 /*********************************** Prépare la détection des bits unused en base de données **********************************/
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Preparing DB to detect unused bits", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `syns_motifs`     SET used=0 WHERE dls_id=%d", Json_get_int ( PluginNode, "dls_id" ) );
-    DB_Write ( domain, "UPDATE `mnemos_VISUEL`   SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_BI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_MONO`     SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_CI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_CH`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_DI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_DO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_AI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_AO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_HORLOGE`  SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_REGISTRE` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_WATCHDOG` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_TEMPO`    SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `msgs`            SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+    if (!dry_run)
+     { DB_Write ( domain, "UPDATE `syns_motifs`     SET used=0 WHERE dls_id=%d", Json_get_int ( PluginNode, "dls_id" ) );
+       DB_Write ( domain, "UPDATE `mnemos_VISUEL`   SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_BI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_MONO`     SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_CI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_CH`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_DI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_DO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_AI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_AO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_HORLOGE`  SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_REGISTRE` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_WATCHDOG` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_TEMPO`    SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `msgs`            SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+     }
 
 /************************************************ Charge un scanner ***********************************************************/
     struct DLS_TRAD *Dls_scanner = New_scanner ( domain, PluginNode );
     if (!Dls_scanner) return;
+    Dls_scanner->dry_run = dry_run;
 
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Parsing in progress", plugin_tech_id );
 /*********************************************************** Parsing **********************************************************/
@@ -1003,29 +1025,31 @@ end:
     Emettre( Dls_scanner->scan_instance, "}\n/*** EOF ***/" );
 
 /*--------------------------------------- Suppression des mnemoniques non utilisés -------------------------------------------*/
-    DB_Write ( domain, "DELETE FROM mnemos_MONO     WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_BI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_AI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_AO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_DI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_DO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_REGISTRE WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_TEMPO    WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_CI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_CH       WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM msgs            WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_HORLOGE  WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_WATCHDOG WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_VISUEL   WHERE tech_id='%s' AND used=0", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM syns_motifs     WHERE dls_id=%d AND used=0", Json_get_int ( PluginNode, "dls_id" ) );
+    if (!dry_run)
+     { DB_Write ( domain, "DELETE FROM mnemos_MONO     WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_BI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_AI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_AO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_DI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_DO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_REGISTRE WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_TEMPO    WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_CI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_CH       WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM msgs            WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_HORLOGE  WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_WATCHDOG WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_VISUEL   WHERE tech_id='%s' AND used=0", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM syns_motifs     WHERE dls_id=%d AND used=0", Json_get_int ( PluginNode, "dls_id" ) );
 
 /*---------------------------------------------------- Erase old mapping -----------------------------------------------------*/
-    DB_Write ( domain, "UPDATE mappings SET tech_id=NULL, acronyme=NULL WHERE tech_id='%s' "
-                       " AND acronyme NOT IN (SELECT acronyme FROM dictionnaire WHERE tech_id='%s') ",
-                       plugin_tech_id, plugin_tech_id );
+       DB_Write ( domain, "UPDATE mappings SET tech_id=NULL, acronyme=NULL WHERE tech_id='%s' "
+                          " AND acronyme NOT IN (SELECT acronyme FROM dictionnaire WHERE tech_id='%s') ",
+                          plugin_tech_id, plugin_tech_id );
 
 /*------------------------------------------ Met a jour les parametres des visuels -------------------------------------------*/
-    VISUEL_Update_tree_by_tech_id ( domain, plugin_tech_id );
+       VISUEL_Update_tree_by_tech_id ( domain, plugin_tech_id );
+     }
 
 /*-------------------------------------- Fin de traduction sans erreur + import mnemo ok -------------------------------------*/
     gint compil_time = Global.Top - compil_top;
