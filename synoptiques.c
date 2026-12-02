@@ -76,7 +76,9 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void SYNOPTIQUE_Update_status ( struct DOMAIN *domain, gchar *target_bit )
-  { SYNOPTIQUE_Update_status_for_syn ( domain, 1, target_bit ); }
+  { SYNOPTIQUE_Update_status_for_syn ( domain, 1, target_bit );
+    DB_Cache_invalidate ( domain );      /* Les états (MEMSA_*) sont servis via le cache (ex: child_syns) */
+  }
 
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_RECALC_STATUS_request_post: Recalcule l'arbre des bits internes de status de tous les synoptiques               */
@@ -747,7 +749,7 @@
 
     gint syn_id = Json_get_int ( RootNode, "syn_id" );
 /*---------------------------------------------- Lit les données du syn lui-meme ---------------------------------------------*/
-    DB_Read ( domain, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d'", syn_id );   /* Pas de cache: porte les MEMSA_* */
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d'", syn_id ); 
 
 /*---------------------------------------------- Envoi les données des synoptiques parents -----------------------------------*/
     JsonArray *parents = Json_add_array ( RootNode, "parent_syns" );
