@@ -55,6 +55,47 @@ still reads the plugin configuration, parameters, and dictionary entries
 needed for validation. Omitting `dry_run` preserves the normal compilation
 behavior.
 
+## IA assistant
+
+`POST /assistant/chat` (access level 6) is the single IA assistant endpoint. It
+takes `{"context": {"type": ...}, "message": ..., "history": [...]}` and streams the
+configured provider's answer as Server-Sent Events (`delta`, `done`, `error`, plus
+`: ping` comments). Errors raised before the first event are plain JSON. With
+Ollama, only one generation runs at a time; other requests get 429.
+
+The context depends on the console page the assistant was opened from:
+
+| `context.type` | Extra fields | Data sent to the model | Allowed results |
+|---|---|---|---|
+| `dls_editor` | `tech_id`, `sourcecode`, `errorlog` (optional) | the module's current draft and recent compile errors | full source, rename of this module only |
+| `dls_list` | none | DLS modules accessible to the user (up to 400) | rename of any listed module |
+| `general` | none | none | text only |
+
+An unknown or missing type gives 400. A `dls_editor` module that does not exist or
+whose synoptic is above the user's level gives 404.
+
+The final `done` event always carries `reply`, `sourcecode` and `action`:
+
+- `sourcecode` is the last `` ```dls-source `` block. Failing that, the largest
+  fenced block in any language is taken as a full source only if it is at least
+  half the length of the current draft, so a short snippet quoted in an explanation
+  is never proposed. Fences may be indented or in upper case. The extracted block is
+  removed from `reply`.
+- `action` is `null` when the model proposes nothing. Otherwise it is a validated
+  action. The only supported action is
+  `{"action":"dls_rename","old_tech_id","new_tech_id","shortname","name"}`.
+- A proposal that cannot be applied gives `action: null` plus `action_error`.
+  This covers an unknown action, an invalid tech_id, `SYS`, another module than the
+  open one, a source module that is missing or inaccessible, or a target that
+  already exists.
+
+The model never executes anything. The console shows the source as a draft in the
+editor, and asks for confirmation before calling the regular endpoint
+(`POST /dls/rename`), which checks permissions again.
+
+`POST /dls/rename` returns 404 when `old_tech_id` does not exist, and 403 when its
+synoptic's access level is higher than the user's.
+
 ## Log facilities
 
 `GET /log/facility/list` lists the domain's facility catalogue. It requires

@@ -2,7 +2,7 @@
 # =============================================================================
 # 25-ia-ollama.sh - Tests du fournisseur IA local Ollama
 # =============================================================================
-# Endpoints testés: GET /status (ollama_url), POST /domain/set (ia_provider/ia_model), POST /assistant/ia/chat
+# Endpoints testés: GET /status (ollama_url), POST /domain/set (ia_provider/ia_model), POST /assistant/chat
 # Un faux serveur Ollama (python3) écoute sur le port de ollama_url de la config test.
 # =============================================================================
 
@@ -22,7 +22,10 @@ restore_provider() {
 trap 'restore_provider; [[ -n "${OLLAMA_PID:-}" ]] && kill "${OLLAMA_PID}" 2>/dev/null; rm -rf "${TMP_DIR}"' EXIT
 
 # Faux serveur Ollama en streaming SSE: refuse toute requête avec Authorization, vérifie le modèle et stream=true.
-# Le mode est choisi par un mot-clé dans le dernier message: MODE_SOURCE, MODE_SLOW (12s de silence), MODE_HANG (sans fin)
+# Le mode est choisi par un mot-clé dans le dernier message: MODE_SOURCE, MODE_SLOW (12s de silence), MODE_HANG (sans fin),
+# "MODE_ACTION <action> <old> <new>" (bloc abls-action), MODE_LIST (indique si TEST_DLS figure dans le contexte),
+# MODE_SNIPPET (court extrait ```dls cité dans une explication), MODE_LOOSE (barrière "  ```DLS " indentée),
+# MODE_UNTAGGED (bloc ``` sans langage)
 cat > "${TMP_DIR}/ollama.py" <<'EOF'
 import sys, json, time, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,7 +58,20 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.flush()
             if "MODE_SLOW" in prompt:
                 time.sleep(12)
-            if "MODE_SOURCE" in prompt:
+            if prompt.startswith("MODE_ACTION "):
+                _, action, old, new = prompt.split()
+                self.chunk("Je propose le renommage.\n```abls-action\n")
+                self.chunk(json.dumps({"action": action, "old_tech_id": old, "new_tech_id": new}) + "\n```\n", "stop")
+            elif "MODE_LIST" in prompt:
+                listed = any("\nTEST_DLS | " in m["content"] for m in body["messages"][:-1])
+                self.chunk("listed" if listed else "missing", "stop")
+            elif "MODE_LOOSE" in prompt:
+                self.chunk("Voici le module corrigé :\n  ```DLS \n/* module corrige, assez long pour etre complet */\n  ```\nFin.", "stop")
+            elif "MODE_UNTAGGED" in prompt:
+                self.chunk("Voici :\n```\n/* module corrige, assez long pour etre complet */\n```", "stop")
+            elif "MODE_SNIPPET" in prompt:
+                self.chunk("Cette ligne:\n```dls\nA;\n```\nlit une entrée.", "stop")
+            elif "MODE_SOURCE" in prompt:
                 self.chunk("Voici la correction.\n```dls-source\n")
                 self.chunk("/* corrige */\n")
                 self.chunk("```\n")
@@ -73,15 +89,21 @@ python3 "${TMP_DIR}/ollama.py" "${OLLAMA_PORT}" "${TMP_DIR}" &
 OLLAMA_PID=$!
 sleep 1
 
+EDITOR_SOURCE="/* Module de test de l'assistant, source actuel */"
+# chat_request <type de contexte> <message> [tech_id]: requête POST /assistant/chat
 chat_request() {
-    echo "{\"tech_id\":\"TEST_DLS\",\"action\":\"$1\",\"message\":\"$2\",\"sourcecode\":\"/* test */\"}"
+    jq -cn --arg type "$1" --arg message "$2" --arg tech_id "${3:-TEST_DLS}" --arg source "${EDITOR_SOURCE}" \
+       '{message:$message, context:(if $type == "dls_editor" then {type:$type, tech_id:$tech_id, sourcecode:$source}
+                                    else {type:$type} end)}'
 }
 # stream_call <fichier entêtes> <max-time> <requête>: corps SSE sur stdout
 stream_call() {
-    curl -s -N --max-time "$2" -D "$1" -X POST "${API_URL}/assistant/ia/chat" \
+    curl -s -N --max-time "$2" -D "$1" -X POST "${API_URL}/assistant/chat" \
         -H "Content-Type: application/json" -H "Authorization: Bearer ${ADMIN_TOKEN}" \
         -H "X-ABLS-DOMAIN: ${TEST_DOMAIN_UUID}" -d "$3"
 }
+# done_call <requête>: données JSON de l'événement 'done'
+done_call() { done_event "$(stream_call "${TMP_DIR}/h" 30 "$1")"; }
 # done_event <corps SSE>: données JSON de l'événement 'done'
 done_event() { echo "$1" | sed -n '/^event: done$/{n;s/^data: //p}'; }
 # check <code retour> <nom du test>
@@ -89,7 +111,7 @@ check() {
     _test_start
     if [[ "$1" -eq 0 ]]; then _test_pass "$2"; else _test_fail "$2" "condition fausse"; fi
 }
-CHAT_REQUEST=$(chat_request explain "Explique ce module")
+CHAT_REQUEST=$(chat_request dls_editor "Explique ce module")
 
 # =============================================================================
 # TEST: GET /status expose ollama_url
@@ -110,60 +132,125 @@ assert_master_db_field "domains" "ia_provider" "ollama" "ia_provider ollama en B
 assert_master_db_field "domains" "ia_model" "qwen2.5:7b" "ia_model qwen2.5:7b en BD" "domain_uuid='${TEST_DOMAIN_UUID}'"
 
 # =============================================================================
-# TEST: POST /assistant/ia/chat via Ollama, sans clé d'API, en SSE
+# TEST: POST /assistant/chat via Ollama, sans clé d'API, en SSE
 # =============================================================================
-log_info "Test: POST /assistant/ia/chat via Ollama (SSE)"
+log_info "Test: POST /assistant/chat via Ollama (SSE)"
 BODY=$(stream_call "${TMP_DIR}/h1" 30 "${CHAT_REQUEST}")
-grep -q '^HTTP/1.1 200' "${TMP_DIR}/h1"; check $? "POST /assistant/ia/chat ollama → HTTP 200"
-grep -qi '^Content-Type: text/event-stream' "${TMP_DIR}/h1"; check $? "POST /assistant/ia/chat → text/event-stream"
-[[ $(grep -c '^event: delta$' <<< "${BODY}") -eq 2 ]]; check $? "POST /assistant/ia/chat relaie les 2 fragments"
+grep -q '^HTTP/1.1 200' "${TMP_DIR}/h1"; check $? "POST /assistant/chat ollama → HTTP 200"
+grep -qi '^Content-Type: text/event-stream' "${TMP_DIR}/h1"; check $? "POST /assistant/chat → text/event-stream"
+[[ $(grep -c '^event: delta$' <<< "${BODY}") -eq 2 ]]; check $? "POST /assistant/chat relaie les 2 fragments"
 DONE=$(done_event "${BODY}")
-assert_json_field "${DONE}" "provider" "ollama" "POST /assistant/ia/chat provider ollama"
-assert_json_field "${DONE}" "model" "qwen2.5:7b" "POST /assistant/ia/chat modèle qwen2.5:7b"
-assert_json_field "${DONE}" "reply" "Module de test." "POST /assistant/ia/chat réponse Ollama"
-[[ $(jq -r '.sourcecode' <<< "${DONE}") == null ]]; check $? "POST /assistant/ia/chat sans source proposé"
+assert_json_field "${DONE}" "provider" "ollama" "POST /assistant/chat provider ollama"
+assert_json_field "${DONE}" "model" "qwen2.5:7b" "POST /assistant/chat modèle qwen2.5:7b"
+assert_json_field "${DONE}" "reply" "Module de test." "POST /assistant/chat réponse Ollama"
+[[ $(jq -r '.sourcecode' <<< "${DONE}") == null ]]; check $? "POST /assistant/chat sans source proposé"
+[[ $(jq -r '.action' <<< "${DONE}") == null ]]; check $? "POST /assistant/chat sans action proposée"
 
 # =============================================================================
 # TEST: extraction du bloc dls-source
 # =============================================================================
-log_info "Test: POST /assistant/ia/chat bloc dls-source"
-BODY=$(stream_call "${TMP_DIR}/h2" 30 "$(chat_request fix MODE_SOURCE)")
+log_info "Test: POST /assistant/chat bloc dls-source"
+BODY=$(stream_call "${TMP_DIR}/h2" 30 "$(chat_request dls_editor MODE_SOURCE)")
 DONE=$(done_event "${BODY}")
-assert_json_field "${DONE}" "sourcecode" "/* corrige */" "POST /assistant/ia/chat source extrait du bloc"
-[[ "$(jq -r '.reply' <<< "${DONE}")" == $'Voici la correction.\n\nFin.' ]]; check $? "POST /assistant/ia/chat réponse sans le bloc"
+assert_json_field "${DONE}" "sourcecode" "/* corrige */" "POST /assistant/chat source extrait du bloc"
+[[ "$(jq -r '.reply' <<< "${DONE}")" == $'Voici la correction.\n\nFin.' ]]; check $? "POST /assistant/chat réponse sans le bloc"
+DONE=$(done_call "$(chat_request dls_editor MODE_SNIPPET)")
+[[ $(jq -r '.sourcecode' <<< "${DONE}") == null ]]; check $? "POST /assistant/chat extrait dls court non pris pour le source"
+[[ "$(jq -r '.reply' <<< "${DONE}")" == *'A;'* ]]; check $? "POST /assistant/chat extrait conservé dans la réponse"
+DONE=$(done_call "$(chat_request dls_editor MODE_LOOSE)")
+assert_json_field "${DONE}" "sourcecode" "/* module corrige, assez long pour etre complet */" "POST /assistant/chat barrière DLS indentée extraite"
+[[ "$(jq -r '.reply' <<< "${DONE}")" == $'Voici le module corrigé :\n\nFin.' ]]; check $? "POST /assistant/chat réponse sans le source (barrière libre)"
+DONE=$(done_call "$(chat_request dls_editor MODE_UNTAGGED)")
+assert_json_field "${DONE}" "sourcecode" "/* module corrige, assez long pour etre complet */" "POST /assistant/chat bloc sans langage extrait"
+assert_json_field "${DONE}" "reply" "Voici :" "POST /assistant/chat réponse sans le bloc sans langage"
 
 # =============================================================================
 # TEST: ping SSE pendant un silence du fournisseur, puis 429 si Ollama est occupé
 # =============================================================================
-log_info "Test: POST /assistant/ia/chat ping et verrou Ollama"
-stream_call "${TMP_DIR}/h3" 40 "$(chat_request chat MODE_SLOW)" > "${TMP_DIR}/slow.txt" &
+log_info "Test: POST /assistant/chat ping et verrou Ollama"
+stream_call "${TMP_DIR}/h3" 40 "$(chat_request general MODE_SLOW)" > "${TMP_DIR}/slow.txt" &
 SLOW_PID=$!
 sleep 2
-RESPONSE=$(api_call POST /assistant/ia/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${CHAT_REQUEST}")
-assert_http_status 429 "POST /assistant/ia/chat pendant une génération → HTTP 429"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${CHAT_REQUEST}")
+assert_http_status 429 "POST /assistant/chat pendant une génération → HTTP 429"
 wait "${SLOW_PID}"
-grep -q '^: ping$' "${TMP_DIR}/slow.txt"; check $? "POST /assistant/ia/chat ping pendant le silence"
-assert_json_field "$(done_event "$(cat "${TMP_DIR}/slow.txt")")" "reply" "Module de test." "POST /assistant/ia/chat réponse après le silence"
+grep -q '^: ping$' "${TMP_DIR}/slow.txt"; check $? "POST /assistant/chat ping pendant le silence"
+assert_json_field "$(done_event "$(cat "${TMP_DIR}/slow.txt")")" "reply" "Module de test." "POST /assistant/chat réponse après le silence"
 
 # =============================================================================
 # TEST: déconnexion du client → appel Ollama annulé et verrou libéré
 # =============================================================================
-log_info "Test: POST /assistant/ia/chat annulé à la déconnexion du client"
-stream_call "${TMP_DIR}/h4" 3 "$(chat_request chat MODE_HANG)" >/dev/null
+log_info "Test: POST /assistant/chat annulé à la déconnexion du client"
+stream_call "${TMP_DIR}/h4" 3 "$(chat_request general MODE_HANG)" >/dev/null
 for _ in $(seq 1 30); do [[ -f "${TMP_DIR}/cancelled" ]] && break; sleep 1; done
-[[ -f "${TMP_DIR}/cancelled" ]]; check $? "POST /assistant/ia/chat connexion Ollama fermée"
+[[ -f "${TMP_DIR}/cancelled" ]]; check $? "POST /assistant/chat connexion Ollama fermée"
 sleep 1
 BODY=$(stream_call "${TMP_DIR}/h5" 30 "${CHAT_REQUEST}")
-assert_json_field "$(done_event "${BODY}")" "reply" "Module de test." "POST /assistant/ia/chat verrou libéré après annulation"
+assert_json_field "$(done_event "${BODY}")" "reply" "Module de test." "POST /assistant/chat verrou libéré après annulation"
 
 # =============================================================================
-# TEST: POST /assistant/ia/chat avec Ollama indisponible
+# TEST: contexte dls_list - action proposée et validée, jamais exécutée
 # =============================================================================
-log_info "Test: POST /assistant/ia/chat Ollama indisponible"
+log_info "Test: POST /assistant/chat contexte dls_list"
+DONE=$(done_call "$(chat_request dls_list MODE_LIST)")
+assert_json_field "${DONE}" "reply" "listed" "dls_list transmet la liste des DLS"
+DONE=$(done_call "$(chat_request dls_list "MODE_ACTION dls_rename TEST_DLS TEST_DLS_IA")")
+assert_json_field "${DONE}" "reply" "Je propose le renommage." "dls_list réponse sans le bloc"
+assert_json_field "${DONE}" "action.action" "dls_rename" "dls_list action dls_rename"
+assert_json_field "${DONE}" "action.old_tech_id" "TEST_DLS" "dls_list old_tech_id"
+assert_json_field "${DONE}" "action.new_tech_id" "TEST_DLS_IA" "dls_list new_tech_id"
+[[ $(jq -r '.sourcecode' <<< "${DONE}") == null ]]; check $? "dls_list sans source proposé"
+[[ $(jq -r 'has("action_error")' <<< "${DONE}") == false ]]; check $? "dls_list sans action_error"
+assert_db_count dls 1 "dls_list ne renomme pas" "tech_id='TEST_DLS'"
+assert_db_count dls 0 "dls_list ne crée pas la cible" "tech_id='TEST_DLS_IA'"
+for CASE in "dls_rename NO_SUCH_DLS TEST_DLS_IA" "dls_rename TEST_DLS SYS" "dls_rename SYS TEST_DLS_IA" \
+            "dls_rename TEST_DLS BAD-ID" "dls_delete TEST_DLS TEST_DLS_IA"; do
+    DONE=$(done_call "$(chat_request dls_list "MODE_ACTION ${CASE}")")
+    [[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+    check $? "dls_list refuse '${CASE}'"
+done
+
+# =============================================================================
+# TEST: contexte dls_editor - seul le module ouvert peut être renommé
+# =============================================================================
+log_info "Test: POST /assistant/chat contexte dls_editor"
+DONE=$(done_call "$(chat_request dls_editor "MODE_ACTION dls_rename TEST_DLS TEST_DLS_IA")")
+assert_json_field "${DONE}" "action.old_tech_id" "TEST_DLS" "dls_editor renommage du module ouvert"
+DONE=$(done_call "$(chat_request dls_editor "MODE_ACTION dls_rename TEST_DLS TEST_DLS_IA" SYS)")
+[[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+check $? "dls_editor refuse le renommage d'un autre module"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "$(chat_request dls_editor test NO_SUCH_DLS)")
+assert_http_status 404 "dls_editor module inconnu → HTTP 404"
+
+# =============================================================================
+# TEST: contexte general - ni action ni source
+# =============================================================================
+log_info "Test: POST /assistant/chat contexte general"
+DONE=$(done_call "$(chat_request general "MODE_ACTION dls_rename TEST_DLS TEST_DLS_IA")")
+[[ $(jq -r '.action' <<< "${DONE}") == null && $(jq -r 'has("action_error")' <<< "${DONE}") == false ]]
+check $? "general n'interprète pas les actions"
+DONE=$(done_call "$(chat_request general MODE_SOURCE)")
+[[ $(jq -r '.sourcecode' <<< "${DONE}") == null ]]; check $? "general ne propose pas de source"
+
+# =============================================================================
+# TEST: requêtes invalides
+# =============================================================================
+log_info "Test: POST /assistant/chat requêtes invalides"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"message":"","context":{"type":"general"}}')
+assert_http_status 400 "message vide → HTTP 400"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"message":"test","context":{"type":"nope"}}')
+assert_http_status 400 "contexte inconnu → HTTP 400"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"message":"test"}')
+assert_http_status 400 "contexte absent → HTTP 400"
+
+# =============================================================================
+# TEST: POST /assistant/chat avec Ollama indisponible
+# =============================================================================
+log_info "Test: POST /assistant/chat Ollama indisponible"
 kill "${OLLAMA_PID}" 2>/dev/null; wait "${OLLAMA_PID}" 2>/dev/null; OLLAMA_PID=""
-RESPONSE=$(api_call POST /assistant/ia/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${CHAT_REQUEST}")
-assert_http_status 502 "POST /assistant/ia/chat ollama indisponible → HTTP 502"
-[[ "$(jq -r '.api_error' <<< "${RESPONSE}")" == "IA provider request failed (ollama:"* ]]; check $? "POST /assistant/ia/chat ollama indisponible → erreur JSON"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${CHAT_REQUEST}")
+assert_http_status 502 "POST /assistant/chat ollama indisponible → HTTP 502"
+[[ "$(jq -r '.api_error' <<< "${RESPONSE}")" == "IA provider request failed (ollama:"* ]]; check $? "POST /assistant/chat ollama indisponible → erreur JSON"
 
 print_suite_summary "Suite 25 - IA / Ollama"
 [[ ${TESTS_FAILED} -eq 0 ]]

@@ -434,6 +434,9 @@ for INVALID_TECH_ID in "${INVALID_TECH_IDS[@]}"; do
 done
 
 RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"old_tech_id":"NO_SUCH_RENAME_SRC","new_tech_id":"TEST_RENAME_DST"}')
+assert_http_status 404 "DLS rename rejects a missing old_tech_id"
+RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"old_tech_id":"TEST_RENAME_SRC","new_tech_id":"TEST_RENAME_DST"}')
 _test_start
 if [[ "${LAST_HTTP_CODE}" == "200" ]]; then
@@ -562,16 +565,16 @@ db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${DLS_WATCHDOG_ORIGINAL_
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
 assert_http_status 200 "Restauration et recompilation de TEST_DLS après test Watchdog → HTTP 200"
 
-log_info "Test: POST /assistant/ia/chat - fournisseur non configuré"
-RESPONSE=$(api_call POST /assistant/ia/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"tech_id":"TEST_DLS","action":"explain","message":"Explique ce module","sourcecode":"/* test */"}')
-assert_http_status 400 "POST /assistant/ia/chat sans clé → HTTP 400"
-assert_json_field "${RESPONSE}" "api_error" "IA provider is not configured for this domain" "POST /assistant/ia/chat explique l'absence de clé"
+log_info "Test: POST /assistant/chat - fournisseur non configuré"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"context":{"type":"dls_editor","tech_id":"TEST_DLS","sourcecode":"/* test */"},"message":"Explique ce module"}')
+assert_http_status 400 "POST /assistant/chat sans clé → HTTP 400"
+assert_json_field "${RESPONSE}" "api_error" "IA provider is not configured for this domain" "POST /assistant/chat explique l'absence de clé"
 
-log_info "Test: POST /assistant/ia/chat - readonly"
-RESPONSE=$(api_call POST /assistant/ia/chat "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"tech_id":"TEST_DLS","action":"explain","message":"Explique ce module","sourcecode":"/* test */"}')
-assert_http_status 403 "POST /assistant/ia/chat readonly → HTTP 403"
+log_info "Test: POST /assistant/chat - readonly"
+RESPONSE=$(api_call POST /assistant/chat "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"context":{"type":"dls_editor","tech_id":"TEST_DLS","sourcecode":"/* test */"},"message":"Explique ce module"}')
+assert_http_status 403 "POST /assistant/chat readonly → HTTP 403"
 
 # =============================================================================
 # TEST: Chaînes DLS - échappements, retours ligne et EOF
