@@ -63,6 +63,12 @@ configured provider's answer as Server-Sent Events (`delta`, `done`, `error`, pl
 `: ping` comments). Errors raised before the first event are plain JSON. With
 Ollama, only one generation runs at a time; other requests get 429.
 
+`GET /assistant/status` (access level 6) returns the effective provider for the
+domain as `{"ia_provider", "ia_model", "ia_configured"}`, with the default model
+applied when none is configured. `ia_configured` is false when Mistral is
+selected without an API key. The console uses it to show which provider and
+model will receive assistant requests.
+
 The context depends on the console page the assistant was opened from:
 
 | `context.type` | Extra fields | Data sent to the model | Allowed results |

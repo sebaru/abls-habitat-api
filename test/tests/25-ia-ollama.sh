@@ -122,6 +122,16 @@ assert_http_status 200 "GET /status → HTTP 200"
 assert_json_field "${RESPONSE}" "ollama_url" "${OLLAMA_URL}" "GET /status ollama_url correct"
 
 # =============================================================================
+# TEST: GET /assistant/status avant configuration: défauts Mistral, non configuré
+# =============================================================================
+log_info "Test: GET /assistant/status défauts Mistral"
+RESPONSE=$(api_call GET /assistant/status "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+assert_http_status 200 "GET /assistant/status → HTTP 200"
+assert_json_field "${RESPONSE}" "ia_provider" "mistral" "GET /assistant/status fournisseur mistral par défaut"
+assert_json_field "${RESPONSE}" "ia_model" "devstral-medium-latest" "GET /assistant/status modèle mistral par défaut"
+[[ $(jq -r '.ia_configured' <<< "${RESPONSE}") == false ]]; check $? "GET /assistant/status non configuré sans clé Mistral"
+
+# =============================================================================
 # TEST: POST /domain/set ia_provider=ollama et modèle avec ':'
 # =============================================================================
 log_info "Test: POST /domain/set ia_provider ollama"
@@ -130,6 +140,16 @@ RESPONSE=$(api_call POST /domain/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
 assert_http_status 200 "POST /domain/set ia_provider ollama → HTTP 200"
 assert_master_db_field "domains" "ia_provider" "ollama" "ia_provider ollama en BD" "domain_uuid='${TEST_DOMAIN_UUID}'"
 assert_master_db_field "domains" "ia_model" "qwen2.5:7b" "ia_model qwen2.5:7b en BD" "domain_uuid='${TEST_DOMAIN_UUID}'"
+
+# =============================================================================
+# TEST: GET /assistant/status reflète le fournisseur et le modèle configurés
+# =============================================================================
+log_info "Test: GET /assistant/status fournisseur Ollama"
+RESPONSE=$(api_call GET /assistant/status "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+assert_http_status 200 "GET /assistant/status ollama → HTTP 200"
+assert_json_field "${RESPONSE}" "ia_provider" "ollama" "GET /assistant/status fournisseur ollama"
+assert_json_field "${RESPONSE}" "ia_model" "qwen2.5:7b" "GET /assistant/status modèle qwen2.5:7b"
+[[ $(jq -r '.ia_configured' <<< "${RESPONSE}") == true ]]; check $? "GET /assistant/status ollama configuré"
 
 # =============================================================================
 # TEST: POST /assistant/chat via Ollama, sans clé d'API, en SSE

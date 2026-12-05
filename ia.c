@@ -661,30 +661,45 @@ error:
   }
 
 /******************************************************************************************************************************/
+/* IA_provider_config: Lit le fournisseur et le modele IA configures pour le domaine, defauts appliques                      */
+/* Entree: le domaine                                                                                                         */
+/* Sortie: provider et model (chaines a ne pas liberer), is_ollama, configured (cle Mistral presente si besoin)              */
+/******************************************************************************************************************************/
+ static void IA_provider_config ( struct DOMAIN *domain, gchar **provider, gboolean *is_ollama, gchar **model,
+                                  gboolean *configured )
+  { gchar *provider_config = Json_get_string ( domain->config, "ia_provider" );
+    if (!provider_config || (strcmp(provider_config, "mistral") && strcmp(provider_config, "ollama")))
+      provider_config = "mistral";
+    *is_ollama = !strcmp(provider_config, "ollama");
+
+    gchar *model_config = Json_get_string ( domain->config, "ia_model" );
+    if (!model_config || !*model_config) model_config = *is_ollama ? "qwen2.5:7b" : "devstral-medium-latest";
+
+    gchar *mistral_api_key = Json_get_string ( domain->config, "mistral_api_key" );
+    *configured = *is_ollama || (mistral_api_key && *mistral_api_key);
+    *provider   = provider_config;
+    *model      = model_config;
+  }
+/******************************************************************************************************************************/
 /* IA_resolve_provider: Determine le fournisseur, la cle et le modele IA configures pour le domaine                          */
 /* Entree: domaine et message client                                                                                          */
 /* Sortie: FALSE si la reponse d'erreur a ete envoyee, TRUE sinon avec provider, api_key et model a liberer                  */
 /******************************************************************************************************************************/
  static gboolean IA_resolve_provider ( struct DOMAIN *domain, SoupServerMessage *msg, gchar **provider, gboolean *is_ollama,
                                        gchar **api_key, gchar **model )
-  { gchar *provider_config = Json_get_string ( domain->config, "ia_provider" );
-    if (!provider_config || (strcmp(provider_config, "mistral") && strcmp(provider_config, "ollama")))
-      provider_config = "mistral";
-    *is_ollama = !strcmp(provider_config, "ollama");
-    *api_key   = *is_ollama ? NULL : g_strdup ( Json_get_string ( domain->config, "mistral_api_key" ) );
-    if (!*is_ollama && (!*api_key || !**api_key))
-     { g_clear_pointer ( api_key, g_free );
-       Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "IA provider is not configured for this domain", NULL );
+  { gchar *provider_config, *model_config;
+    gboolean configured;
+    IA_provider_config ( domain, &provider_config, is_ollama, &model_config, &configured );
+    if (!configured)
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "IA provider is not configured for this domain", NULL );
        return(FALSE);
      }
 
-    gchar *model_config = Json_get_string ( domain->config, "ia_model" );
-    if (!model_config || !*model_config) model_config = *is_ollama ? "qwen2.5:7b" : "devstral-medium-latest";
     if (!IA_Valider_ia_model(model_config))
-     { g_clear_pointer ( api_key, g_free );
-       Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid configured IA model", NULL );
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid configured IA model", NULL );
        return(FALSE);
      }
+    *api_key  = *is_ollama ? NULL : g_strdup ( Json_get_string ( domain->config, "mistral_api_key" ) );
     *provider = g_strdup ( provider_config );
     *model    = g_strdup ( model_config );
     return(TRUE);
@@ -887,6 +902,27 @@ error:
     ctx->max_tokens = IA_MAX_TOKENS_TEXT;
     ctx->audit_message = g_strdup ( "IA request" );
     return(TRUE);
+  }
+/******************************************************************************************************************************/
+/* IA_ASSISTANT_STATUS_request_get: Renvoie le fournisseur et le modele IA effectifs pour le domaine                         */
+/* Entree: Les parametres libsoup                                                                                             */
+/* Sortie: {ia_provider, ia_model, ia_configured}, defauts appliques                                                          */
+/******************************************************************************************************************************/
+ void IA_ASSISTANT_STATUS_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param )
+  { (void)url_param;
+    if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
+    Http_print_request ( domain, token, path );
+
+    gchar *provider, *model;
+    gboolean is_ollama, configured;
+    IA_provider_config ( domain, &provider, &is_ollama, &model, &configured );
+
+    JsonNode *RootNode = Http_json_node_create ( msg );
+    if (!RootNode) return;
+    Json_add_string ( RootNode, "ia_provider",   provider );
+    Json_add_string ( RootNode, "ia_model",      model );
+    Json_add_bool   ( RootNode, "ia_configured", configured );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
   }
 /******************************************************************************************************************************/
 /* IA_ASSISTANT_CHAT_request_post: Assistant unique, dont le contexte depend de la page d'ou il est lance                    */
