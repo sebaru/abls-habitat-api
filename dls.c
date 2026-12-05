@@ -464,6 +464,16 @@ end:
        goto end;
      }
 
+    gint user_access_level = Json_get_int ( token, "access_level" );
+    if (!DB_Read ( domain, RootNode, NULL,
+                   "SELECT d.tech_id AS old_tech_id, s.access_level AS old_access_level "
+                   "FROM dls AS d INNER JOIN syns AS s USING(syn_id) WHERE d.tech_id='%s'", old_tech_id_safe ))
+     { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, NULL ); goto end; }
+    if (!Json_has_member ( RootNode, "old_tech_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", NULL ); goto end; }
+    if (user_access_level < Json_get_int ( RootNode, "old_access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", NULL ); goto end; }
+
     DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE tech_id='%s'", new_tech_id_safe );
     if ( Json_has_member ( RootNode, "tech_id" ) )
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Target tech_id already exists", NULL ); goto end; }
