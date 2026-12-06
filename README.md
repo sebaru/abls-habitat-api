@@ -73,8 +73,8 @@ The context depends on the console page the assistant was opened from:
 
 | `context.type` | Extra fields | Data sent to the model | Allowed results |
 |---|---|---|---|
-| `dls_editor` | `tech_id`, `sourcecode`, `errorlog` (optional) | the module's current draft and recent compile errors | full source, rename of this module only |
-| `dls_list` | none | DLS modules accessible to the user (up to 400) | rename of any listed module |
+| `dls_editor` | `tech_id`, `sourcecode`, `errorlog` (optional) | the module's current draft, recent compile errors, accessible synoptic pages (up to 200) | full source, DLS actions on this module only |
+| `dls_list` | none | DLS modules accessible to the user (up to 400, with page and enable state), accessible synoptic pages (up to 200) | DLS actions on any listed module |
 | `general` | none | none | text only |
 
 An unknown or missing type gives 400. A `dls_editor` module that does not exist or
@@ -88,19 +88,32 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   is never proposed. Fences may be indented or in upper case. The extracted block is
   removed from `reply`.
 - `action` is `null` when the model proposes nothing. Otherwise it is a validated
-  action. The only supported action is
-  `{"action":"dls_rename","old_tech_id","new_tech_id","shortname","name"}`.
+  action, completed from the database. Actions are declared in the `IA_ACTIONS`
+  table in `ia.c`, which also builds the prompt for each context:
+
+  | `action` | Proposal | Returned fields | Endpoint called by the console |
+  |---|---|---|---|
+  | `dls_rename` | `old_tech_id`, `new_tech_id` | `old_tech_id`, `new_tech_id`, `shortname`, `name` | `POST /dls/rename` |
+  | `dls_enable` | `tech_id`, `enable` (JSON boolean) | `tech_id`, `shortname`, `name`, `enable` | `POST /dls/enable` |
+  | `dls_restart` | `tech_id` | `tech_id`, `shortname`, `name` | `POST /dls/restart` |
+  | `dls_set` | `tech_id`, at least one of `shortname`, `name`, `page` | `dls_id`, `tech_id`, `package`, `syn_id`, `page`, `shortname`, `name`, plus `old_page`, `old_shortname`, `old_name` | `POST /dls/set` (recompiles the module) |
+
 - A proposal that cannot be applied gives `action: null` plus `action_error`.
-  This covers an unknown action, an invalid tech_id, `SYS`, another module than the
-  open one, a source module that is missing or inaccessible, or a target that
-  already exists.
+  This covers an action unknown or not allowed on the page, an invalid tech_id,
+  another module than the open one, a module that is missing or inaccessible, and
+  the per-action checks: renaming `SYS` or to an existing tech_id, disabling `SYS`,
+  a module already in the requested state, a `dls_set` that changes nothing, empty
+  or too long values, or a page that is unknown or above the user's level.
 
 The model never executes anything. The console shows the source as a draft in the
-editor, and asks for confirmation before calling the regular endpoint
-(`POST /dls/rename`), which checks permissions again.
+editor, and asks for confirmation before calling the regular endpoint, which
+checks permissions again.
 
-`POST /dls/rename` returns 404 when `old_tech_id` does not exist, and 403 when its
-synoptic's access level is higher than the user's.
+`POST /dls/rename`, `POST /dls/enable` and `POST /dls/restart` return 404 when the
+module does not exist, and 403 when its synoptic's access level is higher than the
+user's. `POST /dls/enable` also returns 400 when `enable` is not a boolean and 403
+when disabling `SYS`. When editing a module, `POST /dls/set` returns 403 for a
+module or target synoptic above the user's level, and 404 for an unknown synoptic.
 
 ## Log facilities
 

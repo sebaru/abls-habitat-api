@@ -258,6 +258,41 @@ assert_http_status 200 "POST /dls/enable disable → HTTP 200"
 assert_db_field "dls" "enable" "0" \
     "POST /dls/enable enable=0 en BD" "tech_id='TEST_DLS'"
 
+log_info "Test: POST /dls/enable, /dls/restart et /dls/set - existence et droits"
+RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS","enable":"yes"}')
+assert_http_status 400 "POST /dls/enable enable non booléen → HTTP 400"
+RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"NO_SUCH_DLS","enable":true}')
+assert_http_status 404 "POST /dls/enable module inconnu → HTTP 404"
+RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"SYS","enable":false}')
+assert_http_status 403 "POST /dls/enable désactivation de SYS → HTTP 403"
+RESPONSE=$(api_call POST /dls/restart "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"NO_SUCH_DLS"}')
+assert_http_status 404 "POST /dls/restart module inconnu → HTTP 404"
+RESPONSE=$(api_call POST /dls/restart "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"BAD-DLS"}')
+assert_http_status 400 "POST /dls/restart tech_id invalide → HTTP 400"
+RESPONSE=$(api_call POST /dls/restart "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "POST /dls/restart → HTTP 200"
+
+db_domain_query "INSERT IGNORE INTO syns (parent_id, libelle, page, access_level) VALUES (1, 'Syn admin', 'TEST_SYN_ADMIN', 9);" >/dev/null
+ADMIN_SYN_ID=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SYN_ADMIN' LIMIT 1;")
+db_domain_query "INSERT IGNORE INTO dls (syn_id, name, shortname, tech_id, enable) VALUES (${ADMIN_SYN_ID}, 'Module admin', 'Admin', 'TEST_DLS_ADMIN', 0);" >/dev/null
+RESPONSE=$(api_call POST /dls/enable "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS_ADMIN","enable":true}')
+assert_http_status 403 "POST /dls/enable module hors de portée → HTTP 403"
+assert_db_field "dls" "enable" "0" "Module hors de portée non activé" "tech_id='TEST_DLS_ADMIN'"
+RESPONSE=$(api_call POST /dls/restart "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS_ADMIN"}')
+assert_http_status 403 "POST /dls/restart module hors de portée → HTTP 403"
+
+MOVE_PAYLOAD=$(jq -cn --argjson dls_id "${CURRENT_DLS_ID}" --argjson syn_id "${ADMIN_SYN_ID}" \
+    --arg name "${CURRENT_NAME}" --arg shortname "${CURRENT_SHORTNAME}" --arg package "${CURRENT_PACKAGE}" \
+    '{dls_id:$dls_id,tech_id:"TEST_DLS",syn_id:$syn_id,name:$name,shortname:$shortname,package:$package}')
+RESPONSE=$(api_call POST /dls/set "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "${MOVE_PAYLOAD}")
+assert_http_status 403 "POST /dls/set vers un synoptique hors de portée → HTTP 403"
+assert_db_field "dls" "syn_id" "${CURRENT_SYN_ID}" "Module non déplacé" "tech_id='TEST_DLS'"
+MOVE_PAYLOAD=$(echo "${MOVE_PAYLOAD}" | jq -c '.syn_id = 999999')
+RESPONSE=$(api_call POST /dls/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${MOVE_PAYLOAD}")
+assert_http_status 404 "POST /dls/set vers un synoptique inconnu → HTTP 404"
+db_domain_query "DELETE FROM dls WHERE tech_id='TEST_DLS_ADMIN';" >/dev/null
+db_domain_query "DELETE FROM syns WHERE page='TEST_SYN_ADMIN';" >/dev/null
+
 # =============================================================================
 # Préparer un paramètre de test: l'API expose la lecture et la mise à jour,
 # pas de route de création de paramètre.

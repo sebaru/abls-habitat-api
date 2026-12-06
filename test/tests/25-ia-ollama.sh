@@ -25,7 +25,7 @@ trap 'restore_provider; [[ -n "${OLLAMA_PID:-}" ]] && kill "${OLLAMA_PID}" 2>/de
 # Le mode est choisi par un mot-clé dans le dernier message: MODE_SOURCE, MODE_SLOW (12s de silence), MODE_HANG (sans fin),
 # "MODE_ACTION <action> <old> <new>" (bloc abls-action), MODE_LIST (indique si TEST_DLS figure dans le contexte),
 # MODE_SNIPPET (court extrait ```dls cité dans une explication), MODE_LOOSE (barrière "  ```DLS " indentée),
-# MODE_UNTAGGED (bloc ``` sans langage)
+# MODE_UNTAGGED (bloc ``` sans langage), "MODE_JSON <objet>" (bloc abls-action contenant l'objet tel quel)
 cat > "${TMP_DIR}/ollama.py" <<'EOF'
 import sys, json, time, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,7 +58,9 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.flush()
             if "MODE_SLOW" in prompt:
                 time.sleep(12)
-            if prompt.startswith("MODE_ACTION "):
+            if prompt.startswith("MODE_JSON "):
+                self.chunk("Je propose une action.\n```abls-action\n" + prompt[len("MODE_JSON "):] + "\n```\n", "stop")
+            elif prompt.startswith("MODE_ACTION "):
                 _, action, old, new = prompt.split()
                 self.chunk("Je propose le renommage.\n```abls-action\n")
                 self.chunk(json.dumps({"action": action, "old_tech_id": old, "new_tech_id": new}) + "\n```\n", "stop")
@@ -241,6 +243,57 @@ DONE=$(done_call "$(chat_request dls_editor "MODE_ACTION dls_rename TEST_DLS TES
 check $? "dls_editor refuse le renommage d'un autre module"
 RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "$(chat_request dls_editor test NO_SUCH_DLS)")
 assert_http_status 404 "dls_editor module inconnu → HTTP 404"
+
+# =============================================================================
+# TEST: actions dls_enable, dls_restart et dls_set - validées, jamais exécutées
+# =============================================================================
+log_info "Test: POST /assistant/chat actions dls_enable, dls_restart, dls_set"
+db_domain_query "UPDATE dls SET enable=0 WHERE tech_id='TEST_DLS';" >/dev/null
+db_domain_query "INSERT IGNORE INTO syns (parent_id, libelle, page, access_level) VALUES (1, 'Syn IA', 'TEST_SYN_IA', 0);" >/dev/null
+TEST_SYN_IA_ID=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SYN_IA' LIMIT 1;")
+DLS_ROW_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', syn_id, shortname, name, enable) FROM dls WHERE tech_id='TEST_DLS';")
+# json_action <contexte> <objet JSON> [tech_id ouvert]: données de l'événement done
+json_action() { done_call "$(chat_request "$1" "MODE_JSON $2" "${3:-TEST_DLS}")"; }
+# refused <données done>: aucune action et une raison de refus
+refused() { [[ $(jq -r '.action' <<< "$1") == null && -n $(jq -r '.action_error // empty' <<< "$1") ]]; }
+
+DONE=$(json_action dls_list '{"action":"dls_enable","tech_id":"TEST_DLS","enable":true}')
+assert_json_field "${DONE}" "action.action" "dls_enable" "dls_list action dls_enable"
+assert_json_field "${DONE}" "action.shortname" "TestDLS" "dls_enable renvoie le nom court"
+[[ $(jq -r '.action.enable' <<< "${DONE}") == true ]]; check $? "dls_enable enable=true"
+DONE=$(json_action dls_editor '{"action":"dls_restart","tech_id":"TEST_DLS"}')
+assert_json_field "${DONE}" "action.action" "dls_restart" "dls_editor action dls_restart du module ouvert"
+DONE=$(json_action dls_list "{\"action\":\"dls_set\",\"tech_id\":\"TEST_DLS\",\"name\":\"Nouveau nom\",\"page\":\"TEST_SYN_IA\"}")
+assert_json_field "${DONE}" "action.action" "dls_set" "dls_list action dls_set"
+assert_json_field "${DONE}" "action.syn_id" "${TEST_SYN_IA_ID}" "dls_set syn_id de la page cible"
+assert_json_field "${DONE}" "action.page" "TEST_SYN_IA" "dls_set page cible"
+assert_json_field "${DONE}" "action.name" "Nouveau nom" "dls_set nouveau nom"
+assert_json_field "${DONE}" "action.shortname" "TestDLS" "dls_set nom court conservé"
+assert_json_field "${DONE}" "action.old_page" "HOME" "dls_set ancienne page"
+[[ $(jq -r '.action.dls_id' <<< "${DONE}") == 10000 ]]; check $? "dls_set dls_id du module"
+
+for CASE in '{"action":"dls_enable","tech_id":"TEST_DLS","enable":false}' \
+            '{"action":"dls_enable","tech_id":"TEST_DLS","enable":"true"}' \
+            '{"action":"dls_enable","tech_id":"SYS","enable":false}' \
+            '{"action":"dls_restart","tech_id":"NO_SUCH_DLS"}' \
+            '{"action":"dls_set","tech_id":"TEST_DLS"}' \
+            '{"action":"dls_set","tech_id":"TEST_DLS","shortname":"TestDLS"}' \
+            '{"action":"dls_set","tech_id":"TEST_DLS","page":"NO_SUCH_PAGE"}' \
+            '{"action":"dls_set","tech_id":"TEST_DLS","name":""}' \
+            '{"action":"dls_delete","tech_id":"TEST_DLS"}'; do
+    DONE=$(json_action dls_list "${CASE}")
+    refused "${DONE}"; check $? "dls_list refuse ${CASE}"
+done
+for CASE in '{"action":"dls_enable","tech_id":"SYS","enable":true}' '{"action":"dls_restart","tech_id":"SYS"}' \
+            '{"action":"dls_set","tech_id":"SYS","name":"x"}'; do
+    DONE=$(json_action dls_editor "${CASE}")
+    refused "${DONE}"; check $? "dls_editor refuse ${CASE} (autre module)"
+done
+DONE=$(json_action general '{"action":"dls_restart","tech_id":"TEST_DLS"}')
+[[ $(jq -r '.action' <<< "${DONE}") == null ]]; check $? "general ignore dls_restart"
+[[ $(db_domain_query "SELECT CONCAT_WS('|', syn_id, shortname, name, enable) FROM dls WHERE tech_id='TEST_DLS';") == "${DLS_ROW_BEFORE}" ]]
+check $? "Les actions proposées ne modifient pas le module"
+db_domain_query "DELETE FROM syns WHERE page='TEST_SYN_IA';" >/dev/null
 
 # =============================================================================
 # TEST: contexte general - ni action ni source
