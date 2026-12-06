@@ -321,6 +321,20 @@
     return(TRUE);
   }
 /******************************************************************************************************************************/
+/* Http_fail_if_invalid_tech_id: Teste la validité du tech_id 'name' et envoie BAD_REQUEST s'il est invalide                 */
+/* Entrées: le domain, le path, le msg libsoup, la requete, le nom du parametre                                               */
+/* Sortie: TRUE si le parametre n'est pas un tech_id valide                                                                   */
+/******************************************************************************************************************************/
+ gboolean Http_fail_if_invalid_tech_id ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
+  { if (request && String_is_valid_tech_id ( Json_get_string ( request, name ) )) return(FALSE);
+    gchar chaine[80];
+    gchar *domain_uuid = (domain ? domain->uuid : "master");
+    g_snprintf ( chaine, sizeof(chaine), "%s is not a valid tech ID", name );
+    Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, chaine, NULL );
+    Info ( __func__, "http", domain_uuid, LOG_ERR, "%s: %s is not a valid tech ID", path, name );
+    return(TRUE);
+  }
+/******************************************************************************************************************************/
 /* Http_get_token: Vérifie le token et le renvoi au format JSON                                                               */
 /* Entrées: le path, le msg libsoup                                                                                           */
 /* Sortie: NULL si le token n'est pas valide                                                                                  */

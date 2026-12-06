@@ -450,13 +450,11 @@ end:
     if (!strcasecmp ( Json_get_string ( request, "old_tech_id" ), "SYS" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "SYS can not be renamed", NULL ); return; }
 
-    gchar *old_tech_id      = Json_get_string ( request, "old_tech_id" );
-    if (!String_is_valid_tech_id ( old_tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "old_tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "old_tech_id" )) return;
+    gchar *old_tech_id = Json_get_string ( request, "old_tech_id" );
 
-    gchar *new_tech_id      = Json_get_string ( request, "new_tech_id" );
-    if (!String_is_valid_tech_id ( new_tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "new_tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "new_tech_id" )) return;
+    gchar *new_tech_id = Json_get_string ( request, "new_tech_id" );
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -500,9 +498,8 @@ end:
     if (Http_fail_if_has_not ( domain, path, msg, request, "old_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "new_acronyme" )) return;
 
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
 
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "old_acronyme" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "new_acronyme" )) return;
@@ -542,8 +539,7 @@ end:
     if (Http_fail_if_has_not ( domain, path, msg, request, "shortname" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "package" ))   return;
 
-    if (!String_is_valid_tech_id ( Json_get_string ( request, "tech_id" ) ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -702,9 +698,8 @@ end:
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))  return;
 
-    gchar *tech_id  = Json_get_string( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
 
     gboolean enable = Json_get_bool ( request, "enable" );
     if (!enable && !strcasecmp ( tech_id, "SYS" ))
@@ -731,9 +726,8 @@ end:
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
 
-    gchar *tech_id  = Json_get_string( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
 
     JsonNode *ToAgentNode = Json_create();
     if (ToAgentNode)

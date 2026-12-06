@@ -465,9 +465,8 @@
 
     for (gint nbr=1; nbr<=nbr_courbe; nbr++)                /* Injectés dans la requete construite: validation stricte amont */
      { JsonNode *courbe = json_array_get_element ( Json_get_array ( request, "courbes" ), nbr-1 );
-       if (! (courbe && String_is_valid_tech_id ( Json_get_string ( courbe, "tech_id" ) )
-                     && String_is_valid_acronyme ( Json_get_string ( courbe, "acronyme" ) )) )
-        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "courbe tech_id or acronyme is invalid", NULL ); return; }
+       if (Http_fail_if_invalid_tech_id ( domain, path, msg, courbe, "tech_id" )) return;
+       if (Http_fail_if_invalid_acronyme ( domain, path, msg, courbe, "acronyme" )) return;
      }
 
 /************************************************ Préparation du buffer JSON **************************************************/

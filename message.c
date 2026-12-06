@@ -149,9 +149,8 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_sms" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_chat" )) return;
 
-    gchar *tech_id = Json_get_string( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
     gchar *acronyme        = Json_get_string( request, "acronyme" );
     gchar *audio_libelle   = Normaliser_chaine ( Json_get_string( request, "audio_libelle" ) );
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string( request, "audio_zone_name" ) );

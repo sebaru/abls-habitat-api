@@ -174,9 +174,8 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
-    gchar *tech_id  = Json_get_string ( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
     gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
@@ -216,9 +215,8 @@
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "valeur" ))   return;
 
-    gchar *tech_id  = Json_get_string ( request, "tech_id" );
-    if (!String_is_valid_tech_id ( tech_id ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
     gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
