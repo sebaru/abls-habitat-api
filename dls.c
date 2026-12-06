@@ -450,48 +450,43 @@ end:
     if (!strcasecmp ( Json_get_string ( request, "old_tech_id" ), "SYS" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "SYS can not be renamed", NULL ); return; }
 
-    if (!String_is_valid_tech_id ( Json_get_string ( request, "new_tech_id" ) ))
+    gchar *old_tech_id      = Json_get_string ( request, "old_tech_id" );
+    if (!String_is_valid_tech_id ( old_tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "old_tech_id is not a valid tech ID", NULL ); return; }
+
+    gchar *new_tech_id      = Json_get_string ( request, "new_tech_id" );
+    if (!String_is_valid_tech_id ( new_tech_id ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "new_tech_id is not a valid tech ID", NULL ); return; }
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gchar *old_tech_id_safe = Normaliser_chaine ( Json_get_string ( request, "old_tech_id" ) );
-    gchar *new_tech_id      = Json_get_string ( request, "new_tech_id" );
-    gchar *new_tech_id_safe = Normaliser_chaine ( new_tech_id );
-    if (!(old_tech_id_safe && new_tech_id_safe))
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Normalize error", NULL );
-       goto end;
-     }
-
     gint user_access_level = Json_get_int ( token, "access_level" );
     if (!DB_Read ( domain, RootNode, NULL,
                    "SELECT d.tech_id AS old_tech_id, s.access_level AS old_access_level "
-                   "FROM dls AS d INNER JOIN syns AS s USING(syn_id) WHERE d.tech_id='%s'", old_tech_id_safe ))
+                   "FROM dls AS d INNER JOIN syns AS s USING(syn_id) WHERE d.tech_id='%s'", old_tech_id ))
      { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, NULL ); goto end; }
     if (!Json_has_member ( RootNode, "old_tech_id" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", NULL ); goto end; }
     if (user_access_level < Json_get_int ( RootNode, "old_access_level" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", NULL ); goto end; }
 
-    DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE tech_id='%s'", new_tech_id_safe );
+    DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE tech_id='%s'", new_tech_id );
     if ( Json_has_member ( RootNode, "tech_id" ) )
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Target tech_id already exists", NULL ); goto end; }
 
-    DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:', '%s:')", old_tech_id_safe, new_tech_id_safe );
-    DB_Write ( domain, "UPDATE dls SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id_safe, old_tech_id_safe );
-    DB_Write ( domain, "UPDATE mappings SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id_safe, old_tech_id_safe );
-    DB_Write ( domain, "UPDATE tableau_map SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id_safe, old_tech_id_safe );
+    DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:', '%s:')", old_tech_id, new_tech_id );
+    DB_Write ( domain, "UPDATE dls SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id, old_tech_id );
+    DB_Write ( domain, "UPDATE mappings SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id, old_tech_id );
+    DB_Write ( domain, "UPDATE tableau_map SET `tech_id` = '%s' WHERE `tech_id` = '%s'", new_tech_id, old_tech_id );
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, requete='UPDATE histo_bit SET `tech_id` = \"%s\" WHERE `tech_id` = \"%s\"'",
-               new_tech_id_safe, old_tech_id_safe );
+               new_tech_id, old_tech_id );
     DLS_Compil_with_pattern ( domain, token, new_tech_id );
     MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" );
-    Audit_log ( domain, token, "DLS", "Plugin '%s' renamed to '%s'", old_tech_id_safe, new_tech_id_safe );
+    Audit_log ( domain, token, "DLS", "Plugin '%s' renamed to '%s'", old_tech_id, new_tech_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rename done.", NULL );
 end:
     Json_unref ( RootNode );
-    if (old_tech_id_safe) g_free(old_tech_id_safe);
-    if (new_tech_id_safe) g_free(new_tech_id_safe);
   }
 /******************************************************************************************************************************/
 /* DLS_RENAME_BIT_request_post: Appelé depuis libsoup pour renommer un bit interne                                            */
@@ -508,35 +503,36 @@ end:
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gchar *tech_id           = Json_get_string ( request, "tech_id" );
-    gchar *tech_id_safe      = Normaliser_chaine ( tech_id );
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+
     gchar *old_acronyme_safe = Normaliser_chaine ( Json_get_string ( request, "old_acronyme" ) );
 
     g_strcanon ( Json_get_string( request, "new_acronyme" ), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz_", '_' );
     gchar *new_acronyme_safe = Normaliser_chaine ( Json_get_string ( request, "new_acronyme" ) );
-    if (!(tech_id_safe && old_acronyme_safe && new_acronyme_safe))
+    if (!(tech_id && old_acronyme_safe && new_acronyme_safe))
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Normalize error", NULL );
        goto end;
      }
 
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:%s', '%s:%s')",
-               tech_id_safe, old_acronyme_safe, tech_id_safe, new_acronyme_safe );
+               tech_id, old_acronyme_safe, tech_id, new_acronyme_safe );
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s', '%s') WHERE tech_id='%s'",
-               old_acronyme_safe, new_acronyme_safe, tech_id_safe );
+               old_acronyme_safe, new_acronyme_safe, tech_id );
     DB_Write ( domain, "UPDATE mappings SET `acronyme` ='%s' WHERE `tech_id` = '%s' AND `acronyme` = '%s'",
-               new_acronyme_safe, tech_id_safe, old_acronyme_safe );
+               new_acronyme_safe, tech_id, old_acronyme_safe );
     DB_Write ( domain, "UPDATE tableau_map SET `acronyme` ='%s' WHERE `tech_id` = '%s' AND `acronyme` = '%s'",
-               new_acronyme_safe, tech_id_safe, old_acronyme_safe );
+               new_acronyme_safe, tech_id, old_acronyme_safe );
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, requete='UPDATE histo_bit SET `acronyme` = \"%s\" "
                        "WHERE `tech_id` = \"%s\" AND `acronyme` = \"%s\"'",
-               new_acronyme_safe, tech_id_safe, old_acronyme_safe );
+               new_acronyme_safe, tech_id, old_acronyme_safe );
     DLS_Compil_with_pattern ( domain, token, tech_id );
     MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" );
-    Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id_safe, old_acronyme_safe, tech_id_safe, new_acronyme_safe );
+    Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id, old_acronyme_safe, tech_id, new_acronyme_safe );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rename done.", NULL );
 end:
     Json_unref ( RootNode );
-    if (tech_id_safe)      g_free(tech_id_safe);
     if (old_acronyme_safe) g_free(old_acronyme_safe);
     if (new_acronyme_safe) g_free(new_acronyme_safe);
   }
@@ -717,13 +713,17 @@ end:
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))  return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string( request, "tech_id" ) );
+    gchar *tech_id  = Json_get_string( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+
     gboolean enable = Json_get_bool ( request, "enable" );
+    if (!enable && !strcasecmp ( tech_id, "SYS" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "System DLS cannot be disabled", NULL ); return; }
 
     gboolean retour = DB_Write ( domain, "UPDATE dls INNER JOIN syns USING(`syn_id`) "
-                                         "SET enable=%d WHERE dls.tech_id='%s'AND syns.access_level <= %d",
+                                         "SET enable=%d WHERE dls.tech_id='%s' AND syns.access_level <= %d",
                                          enable, tech_id, user_access_level );
-    g_free(tech_id);
 
     if (!retour) { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, NULL ); return; }
     MQTT_Send_to_domain ( domain, request, "DLS/SET" );
@@ -738,19 +738,21 @@ end:
  void DLS_RESTART_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
-    /*gint user_access_level = Json_get_int ( token, "access_level" );*/
+    gint user_access_level = Json_get_int ( token, "access_level" );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" )) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string( request, "tech_id" ) );
+    gchar *tech_id  = Json_get_string( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+
     JsonNode *ToAgentNode = Json_create();
     if (ToAgentNode)
      { Json_add_string ( ToAgentNode, "tech_id", tech_id );
        MQTT_Send_to_domain ( domain, ToAgentNode, "DLS/RESTART" );                          /* Envoi du restart au master */
        Json_unref( ToAgentNode );
      }
-    Audit_log ( domain, token, "DLS", "Plugin '%s' restarted", Json_get_string ( request, "tech_id" ) );
-    g_free(tech_id);
+    Audit_log ( domain, token, "DLS", "Plugin '%s' restarted", tech_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S restarted", NULL );
   }
 /******************************************************************************************************************************/
