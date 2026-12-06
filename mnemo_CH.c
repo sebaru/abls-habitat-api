@@ -38,25 +38,22 @@
  gboolean Mnemo_auto_create_CH ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
-       g_free(acro);
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,
                                  "INSERT INTO mnemos_CH SET used=1, tech_id='%s',acronyme='%s',libelle='%s' "
                                  " ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle)",
-                                 tech_id, acro, libelle );
+                                 tech_id, acronyme, libelle );
     g_free(libelle);
-    g_free(acro);
     return (retour);
   }
 /******************************************************************************************************************************/
@@ -69,10 +66,17 @@
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "valeur" ) ) return;
     if ( !Json_has_member ( element, "etat" ) ) return;
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     DB_Write ( domain, "UPDATE mnemos_CH as m SET etat='%d', valeur='%d' "
                        "WHERE m.tech_id='%s' AND m.acronyme='%s';",
                        Json_get_bool ( element, "etat" ), Json_get_int ( element, "valeur" ),
-                       Json_get_string ( element, "tech_id" ), Json_get_string( element, "acronyme" ) );
+                       tech_id, acronyme );
   }
 /******************************************************************************************************************************/
 /* Mnemo_sauver_un_CH_by_array: Sauve un bistable en base de données                                                          */

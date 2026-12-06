@@ -504,6 +504,18 @@ fi
 # Restaurer
 db_domain_query "UPDATE mnemos_DI SET acronyme='TEST_DI' WHERE tech_id='TEST_DLS' AND acronyme='TEST_DI_RENAMED';" >/dev/null 2>&1 || true
 
+log_info "Test: POST /dls/rename/bit - acronymes invalides rejetés en 400"
+RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"tech_id":"TEST_DLS","old_acronyme":"TEST_DI","new_acronyme":"BAD ACRO'\''; DROP TABLE dls;--","classe":"DI"}')
+assert_http_status 400 "POST /dls/rename/bit new_acronyme invalide → HTTP 400"
+RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"tech_id":"TEST_DLS","old_acronyme":"TEST'\''_DI","new_acronyme":"TEST_DI_OK","classe":"DI"}')
+assert_http_status 400 "POST /dls/rename/bit old_acronyme invalide → HTTP 400"
+LONG_ACRO=$(printf 'A%.0s' {1..65})
+RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"tech_id\":\"TEST_DLS\",\"old_acronyme\":\"TEST_DI\",\"new_acronyme\":\"${LONG_ACRO}\",\"classe\":\"DI\"}")
+assert_http_status 400 "POST /dls/rename/bit new_acronyme >64 caractères → HTTP 400"
+
 # =============================================================================
 # TEST: POST /dls/params/set - Mise à jour d'un paramètre existant
 # =============================================================================

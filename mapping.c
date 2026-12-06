@@ -64,12 +64,14 @@
 /******************************************************************************************************************************/
  static gboolean Mapping_Clear_old_map ( struct DOMAIN *domain, gchar *agent_tech_id, gchar *agent_acronyme, gchar *tech_id, gchar *acronyme )
   { if (!domain || !agent_tech_id || !agent_acronyme || !tech_id || !acronyme) return(FALSE);
-    gchar *agent_tech_id_safe  = Normaliser_chaine ( agent_tech_id );
-    gchar *agent_acronyme_safe = Normaliser_chaine ( agent_acronyme );
-    gchar *tech_id_safe        = Normaliser_chaine ( tech_id );
-    gchar *acronyme_safe       = Normaliser_chaine ( acronyme );
+    if (! (String_is_valid_tech_id ( agent_tech_id ) && String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mapping", domain->uuid, LOG_WARNING, "Invalid agent_tech_id/tech_id/acronyme '%s'/'%s:%s', dropping",
+              agent_tech_id, tech_id, acronyme );
+       return(FALSE);
+     }
+    gchar *agent_acronyme_safe = Normaliser_chaine ( agent_acronyme );         /* Peut être une phrase libre (_COMMAND_TEXT) */
     gboolean retour = FALSE;
-    if (agent_tech_id_safe && agent_acronyme_safe && tech_id_safe && acronyme_safe)
+    if (agent_acronyme_safe)
      { retour = TRUE;
        const gchar *tables[] = { "mnemos_DI", "mnemos_DO", "mnemos_AI", "mnemos_AO" };
        for (guint i=0; i<G_N_ELEMENTS(tables); i++)     /* Supprime les données IO de l'ancien mapping dans les tables mnemos */
@@ -77,17 +79,14 @@
                                        "INNER JOIN mappings AS map ON mnemos_dest.tech_id=map.tech_id AND mnemos_dest.acronyme=map.acronyme "
                                        "SET mnemos_dest.agent_description='not mapped', mnemos_dest.archivage = 0 "
                                        "WHERE map.agent_tech_id='%s' AND map.agent_acronyme='%s'",
-                                       tables[i], agent_tech_id_safe, agent_acronyme_safe );
+                                       tables[i], agent_tech_id, agent_acronyme_safe );
         }
        retour &= DB_Write ( domain, "DELETE FROM mappings "                            /* Supprime le mapping de l'ancien IO */
-                                    "WHERE tech_id = '%s' AND acronyme = '%s'", tech_id_safe, acronyme_safe );
+                                    "WHERE tech_id = '%s' AND acronyme = '%s'", tech_id, acronyme );
        Info ( __func__, "mapping", domain->uuid, LOG_INFO, "Mapping '%s:%s' <-> '%s:%s' deleted",
               agent_tech_id, agent_acronyme, tech_id, acronyme );
+       g_free(agent_acronyme_safe);
      }
-    if (agent_tech_id_safe)  g_free(agent_tech_id_safe);
-    if (agent_acronyme_safe) g_free(agent_acronyme_safe);
-    if (tech_id_safe)        g_free(tech_id_safe);
-    if (acronyme_safe)       g_free(acronyme_safe);
     return(retour);
   }
 /******************************************************************************************************************************/
@@ -100,29 +99,29 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))        return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     gchar *agent_tech_id  = Json_get_string( request, "agent_tech_id" );
     gchar *agent_acronyme = Json_get_string( request, "agent_acronyme" );
     gchar *tech_id        = Json_get_string( request, "tech_id" );
     gchar *acronyme       = Json_get_string( request, "acronyme" );
 
+    if (! (String_is_valid_tech_id ( agent_tech_id ) && String_is_valid_tech_id ( tech_id )) )
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "agent_tech_id or tech_id is not a valid tech ID", NULL ); return; }
+
     Mapping_Clear_old_map ( domain, agent_tech_id, agent_acronyme, tech_id, acronyme );
 
-    gchar *agent_tech_id_safe  = Normaliser_chaine ( agent_tech_id );
-    gchar *agent_acronyme_safe = Normaliser_chaine ( agent_acronyme );
-    gchar *tech_id_safe        = Normaliser_chaine ( tech_id );
-    gchar *acronyme_safe       = Normaliser_chaine ( acronyme );
+    gchar *agent_acronyme_safe = Normaliser_chaine ( agent_acronyme );         /* Peut être une phrase libre (_COMMAND_TEXT) */
 
     gboolean retour = TRUE;
-    if (agent_tech_id_safe && agent_acronyme_safe && tech_id_safe && acronyme_safe)
+    if (agent_acronyme_safe)
      { retour &= DB_Write ( domain,
                             "INSERT INTO mappings SET "
                             "agent_tech_id = UPPER('%s'), agent_acronyme = UPPER('%s'), tech_id = UPPER('%s'), acronyme = '%s' "
                             "ON DUPLICATE KEY UPDATE tech_id=VALUES(tech_id), acronyme=VALUES(acronyme) ",
-                            agent_tech_id_safe, agent_acronyme_safe, tech_id_safe, acronyme_safe );
+                            agent_tech_id, agent_acronyme_safe, tech_id, acronyme );
 
        if (!strcasecmp ( agent_tech_id, "_COMMAND_TEXT" ) )              /* Ajoute un libellé pour les Mappings _COMMAND_TEXT */
         { retour &= DB_Write ( domain,
@@ -130,15 +129,12 @@
                                "tech_id = UPPER('%s'), acronyme = UPPER('%s'), "
                                "libelle=CONCAT('TRUE when ', UPPER('%s'), ' is received') "
                                "ON DUPLICATE KEY UPDATE libelle=VALUES(libelle) ",
-                               tech_id_safe, acronyme_safe, agent_acronyme_safe );
+                               tech_id, acronyme, agent_acronyme_safe );
         }
+       g_free(agent_acronyme_safe);
      }
     else retour = FALSE;
 
-    if (acronyme_safe)       g_free(acronyme_safe);
-    if (tech_id_safe)        g_free(tech_id_safe);
-    if (agent_acronyme_safe) g_free(agent_acronyme_safe);
-    if (agent_tech_id_safe)  g_free(agent_tech_id_safe);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
 
     Mapping_Notify_DLS ( domain, "set", agent_tech_id, agent_acronyme, tech_id, acronyme );
@@ -191,16 +187,14 @@
     g_snprintf( chaine, sizeof(chaine), "SELECT * FROM mappings" );
 
     if ( Json_has_member ( url_param, "agent_tech_id" ) )
-     { gchar *agent_tech_id = Normaliser_chaine ( Json_get_string ( url_param, "agent_tech_id" ) );
-       if (!agent_tech_id)
-        { Info ( __func__, "mapping", domain->uuid, LOG_ERR, "Normalize error for agent_tech_id" );
-          Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Normalize error", RootNode );
+     { gchar *agent_tech_id = Json_get_string ( url_param, "agent_tech_id" );
+       if (!String_is_valid_tech_id ( agent_tech_id ))
+        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "agent_tech_id is not a valid tech ID", RootNode );
           return;
         }
        g_strlcat ( chaine, " WHERE agent_tech_id='", sizeof(chaine) );
        g_strlcat ( chaine, agent_tech_id, sizeof(chaine) );
        g_strlcat ( chaine, "'", sizeof(chaine) );
-       g_free(agent_tech_id);
      }
 
     gboolean retour = DB_Read ( domain, RootNode, "mappings", "%s", chaine );

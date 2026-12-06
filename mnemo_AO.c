@@ -39,16 +39,14 @@
                                              gchar *unite_src, gint archivage )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *description = Normaliser_chaine ( description_src );                              /* Formatage correct des chaines */
     if ( !description )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for description." );
-       g_free(acro);
        return(FALSE);
      }
 
@@ -56,7 +54,6 @@
     if ( !unite )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for unite." );
        g_free(description);
-       g_free(acro);
        return(FALSE);
      }
 
@@ -64,8 +61,7 @@
                                  "INSERT INTO mnemos_AO SET deletable=0, used=1, tech_id='%s', acronyme='%s', "
                                  "libelle='%s', agent_description='%s', unite='%s', archivage='%d' "
                                  "ON DUPLICATE KEY UPDATE deletable=0, used=1, agent_description=VALUES(agent_description), unite=VALUES(unite)",
-                                 tech_id, acro, description, description, unite, archivage );
-    g_free(acro);
+                                 tech_id, acronyme, description, description, unite, archivage );
     g_free(unite);
     g_free(description);
     return (retour);
@@ -78,28 +74,26 @@
  gboolean Mnemo_auto_create_AO_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,                                                                     /* Requete SQL */
                                  "INSERT INTO mnemos_AO SET deletable=1, used=1, tech_id='%s', acronyme='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1",
-                                 tech_id, acro );
+                                 tech_id, acronyme );
     if (libelle_src)
      { gchar *libelle = Normaliser_chaine ( libelle_src );                                   /* Formatage correct des chaines */
        if ( !libelle )
         { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." ); }
        else
         { retour &= DB_Write ( domain,                                                                     /* Requete SQL */
-                               "UPDATE mnemos_AO SET libelle='%s' WHERE tech_id='%s' AND acronyme='%s'", libelle, tech_id, acro );
+                               "UPDATE mnemos_AO SET libelle='%s' WHERE tech_id='%s' AND acronyme='%s'", libelle, tech_id, acronyme );
           g_free(libelle);
         }
      }
 
-    g_free(acro);
     return (retour);
   }
 /******************************************************************************************************************************/
@@ -111,10 +105,16 @@
   { if ( !Json_has_member ( element, "tech_id" ) ) return;
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "valeur" ) ) return;
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     DB_Write ( domain, "UPDATE mnemos_AO as m SET valeur='%f' "
                        "WHERE m.tech_id='%s' AND m.acronyme='%s';",
-                       Json_get_double ( element, "valeur" ),
-                       Json_get_string ( element, "tech_id" ), Json_get_string( element, "acronyme" ) );
+                       Json_get_double ( element, "valeur" ), tech_id, acronyme );
   }
 /******************************************************************************************************************************/
 /* Mnemo_sauver_un_AO_by_array: Sauve un bit en base de données                                                               */

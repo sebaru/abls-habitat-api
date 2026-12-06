@@ -172,19 +172,20 @@
   {
     Http_print_request ( domain, token, path );
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
+
+    gchar *tech_id  = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
     DB_Read ( domain, RootNode, NULL, "SELECT syns.access_level, v.libelle FROM mnemos_VISUEL AS v "
                                       "INNER JOIN dls USING(tech_id) "
                                       "INNER JOIN syns USING(syn_id) "
                                       "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme );
-    g_free(tech_id);
-    g_free(acronyme);
     if (Json_has_member ( RootNode, "access_level" ))
      { gint access_level = Json_get_int ( RootNode, "access_level" );
        if (Http_is_authorized ( domain, token, path, msg, access_level ))
@@ -212,21 +213,22 @@
   {
     Http_print_request ( domain, token, path );
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "valeur" ))   return;
+
+    gchar *tech_id  = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
     DB_Read ( domain, RootNode, NULL, "SELECT syns.access_level, v.libelle, v.minimum, v.maximum, "
                                       "v.input_tech_id, v.input_acronyme FROM mnemos_VISUEL AS v "
                                       "INNER JOIN dls USING(tech_id) "
                                       "INNER JOIN syns USING(syn_id) "
                                       "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme );
-    g_free(tech_id);
-    g_free(acronyme);
     if (Json_has_member ( RootNode, "access_level" ))
      { gint access_level = Json_get_int ( RootNode, "access_level" );
        if (Http_is_authorized ( domain, token, path, msg, access_level ))

@@ -71,18 +71,26 @@
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "etat" ) ) return;
 
-    gchar *tech_id           = Normaliser_chaine ( Json_get_string ( element, "tech_id" ) );
-    gchar *acronyme          = Normaliser_chaine ( Json_get_string ( element, "acronyme" ) );
-    gchar *libelle_converted = Normaliser_chaine ( Json_get_string ( element, "libelle_converted" ) );
-
-    if (tech_id && acronyme && libelle_converted)
-     { DB_Write ( domain, "UPDATE msgs SET etat='%d', libelle_converted='%s' WHERE tech_id='%s' AND acronyme='%s'",
-                  Json_get_bool ( element, "etat" ), libelle_converted, tech_id, acronyme );
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
      }
-    else Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for message." );
-    if (tech_id)           g_free(tech_id);
-    if (acronyme)          g_free(acronyme);
-    if (libelle_converted) g_free(libelle_converted);
+    if (Json_has_member ( element, "libelle_converted" ))
+     { gchar *libelle_converted = Normaliser_chaine ( Json_get_string ( element, "libelle_converted" ) );
+       if (libelle_converted)
+        { DB_Write ( domain, "UPDATE msgs SET etat='%d', libelle_converted='%s' WHERE tech_id='%s' AND acronyme='%s'",
+                     Json_get_bool ( element, "etat" ), libelle_converted, tech_id, acronyme );
+          g_free(libelle_converted);
+        }
+       else Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for message." );
+     }
+    else                                             /* Ancien agent DLS: pas de libelle_converted, on ne met à jour que l'état */
+     { DB_Write ( domain, "UPDATE msgs SET etat='%d' WHERE tech_id='%s' AND acronyme='%s'",
+                  Json_get_bool ( element, "etat" ), tech_id, acronyme );
+     }
   }
 /******************************************************************************************************************************/
 /* MESSAGE_LIST_request_get: Liste les messages du domaine                                                                    */
@@ -133,7 +141,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))          return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))         return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "rate_limit" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "audio_libelle" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" ))  return;
@@ -141,8 +149,10 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_sms" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_chat" )) return;
 
-    gchar *tech_id         = Normaliser_chaine ( Json_get_string( request, "tech_id" ) );
-    gchar *acronyme        = Normaliser_chaine ( Json_get_string( request, "acronyme" ) );
+    gchar *tech_id = Json_get_string( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    gchar *acronyme        = Json_get_string( request, "acronyme" );
     gchar *audio_libelle   = Normaliser_chaine ( Json_get_string( request, "audio_libelle" ) );
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string( request, "audio_zone_name" ) );
     gint  notif_sms        = Json_get_int( request, "notif_sms" );
@@ -155,8 +165,6 @@
                         "WHERE tech_id='%s' AND acronyme='%s'",
                         audio_libelle, notif_sms, notif_chat, rate_limit, audio_zone_name, tech_id, acronyme );
 
-    g_free(tech_id);
-    g_free(acronyme);
     g_free(audio_libelle);
     g_free(audio_zone_name);
 

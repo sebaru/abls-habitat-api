@@ -118,8 +118,13 @@
  static gboolean VISUEL_save_one_to_db ( gpointer key, gpointer value, gpointer user_data )
   { struct DOMAIN *domain = user_data;
     JsonNode *visuel = value;
-    gchar *tech_id   = Normaliser_chaine ( Json_get_string ( visuel, "tech_id"  ) );
-    gchar *acronyme  = Normaliser_chaine ( Json_get_string ( visuel, "acronyme" ) );
+    gchar *tech_id   = Json_get_string ( visuel, "tech_id"  );
+    gchar *acronyme  = Json_get_string ( visuel, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "visuel", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return(FALSE);
+     }
     gchar *libelle   = Normaliser_chaine ( Json_get_string ( visuel, "libelle"  ) );
     gchar *mode      = Normaliser_chaine ( Json_get_string ( visuel, "mode"     ) );
     gchar *color     = Normaliser_chaine ( Json_get_string ( visuel, "color"    ) );
@@ -135,8 +140,6 @@
                        "valeur=VALUE(valeur), cligno=VALUE(cligno), noshow=VALUE(noshow), disable=VALUE(disable), "
                        "badge=VALUE(badge) ",
                        tech_id, acronyme, libelle, mode, color, valeur, cligno, noshow, disable, badge );
-    g_free(tech_id);
-    g_free(acronyme);
     g_free(libelle);
     g_free(mode);
     g_free(color);

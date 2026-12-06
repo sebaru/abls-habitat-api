@@ -200,14 +200,17 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_map_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))       return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "color" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "methode" ))        return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "multi" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "offset" ))         return;
 
-    gchar *tech_id      = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme     = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+
+    gchar *acronyme     = Json_get_string ( request, "acronyme" );
     gchar *color        = Normaliser_chaine ( Json_get_string ( request, "color" ) );
     gint tableau_map_id = Json_get_int ( request, "tableau_map_id" );
     gdouble multi       = Json_get_double ( request, "multi" );
@@ -223,8 +226,6 @@
                                          "methode='%s' "
                                          "WHERE tableau_map_id='%d' AND access_level<='%d'",
                                          tech_id, acronyme, color, multi, offset, methode, tableau_map_id, user_access_level );
-    g_free(tech_id);
-    g_free(acronyme);
     g_free(color);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "TABLEAU", "Tableau mapping updated: tech_id=%s, acronyme=%s, method=%s", 
@@ -250,14 +251,14 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))   return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     gint tableau_id = Json_get_int ( request, "tableau_id" );
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
+    gchar *tech_id  = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
     gboolean retour = DB_Write ( domain, "INSERT INTO tableau_map SET tableau_id='%d', tech_id='%s', acronyme='%s'", tableau_id, tech_id, acronyme );
-    g_free(tech_id);
-    g_free(acronyme);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "TABLEAU", "Tableau mapping added: tableau_id=%d, tech_id=%s, acronyme=%s", tableau_id, 
                 Json_get_string( request, "tech_id" ), Json_get_string( request, "acronyme" ) );

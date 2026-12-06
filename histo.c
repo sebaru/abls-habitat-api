@@ -141,8 +141,13 @@
        if (!Json_has_member(source, "date_create")) return;
      }
 
-    gchar *tech_id     = Normaliser_chaine ( Json_get_string ( source, "tech_id") );
-    gchar *acronyme    = Normaliser_chaine ( Json_get_string ( source, "acronyme") );
+    gchar *tech_id  = Json_get_string ( source, "tech_id");
+    gchar *acronyme = Json_get_string ( source, "acronyme");
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "histo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     if (Json_get_bool ( source, "alive" ) == TRUE)                                                      /* Apparition message */
      { Info ( __func__, "histo", domain->uuid, LOG_DEBUG, "Received MSG '%s:%s' = 1", tech_id, acronyme );
                                                                     /* Met a zero toutes les instances précédentes du message */
@@ -171,8 +176,6 @@
                  "WHERE tech_id='%s' AND acronyme='%s' ORDER BY date_fin DESC LIMIT 1", tech_id, acronyme );
        g_free(date_fin);
      }
-    g_free(acronyme);
-    g_free(tech_id);
     MQTT_Send_to_browsers ( domain, "DLS_HISTO", Json_get_string ( source, "syn_page" ), source );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

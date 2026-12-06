@@ -190,6 +190,14 @@ RESPONSE=$(api_call POST /mnemos/set "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"classe":"R","tech_id":"TEST_DLS","acronyme":"TEST_REG_TEST","archivage":3600}')
 assert_http_status 403 "POST /mnemos/set readonly → HTTP 403"
 
+log_info "Test: POST /mnemos/set - acronyme invalide rejeté en 400"
+RESPONSE=$(api_call POST /mnemos/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"classe":"R","tech_id":"TEST_DLS","acronyme":"TEST'\''; DROP TABLE mnemos_REGISTRE;--","archivage":3600}')
+assert_http_status 400 "POST /mnemos/set acronyme invalide → HTTP 400"
+RESPONSE=$(api_call POST /mnemos/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"classe":"R","tech_id":"TEST DLS","acronyme":"TEST_REG_TEST","archivage":3600}')
+assert_http_status 400 "POST /mnemos/set tech_id invalide → HTTP 400"
+
 db_domain_query "DELETE FROM mnemos_REGISTRE WHERE tech_id='TEST_DLS' AND acronyme='TEST_REG_TEST';" >/dev/null
 
 print_suite_summary "Suite 17 - Mapping et Mnémos"

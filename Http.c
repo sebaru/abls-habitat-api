@@ -307,6 +307,20 @@
     return(TRUE);
   }
 /******************************************************************************************************************************/
+/* Http_fail_if_invalid_acronyme: Teste la validité de l'acronyme 'name' et envoie BAD_REQUEST s'il est invalide              */
+/* Entrées: le domain, le path, le msg libsoup, la requete, le nom du parametre                                               */
+/* Sortie: TRUE si le parametre n'est pas un acronyme valide                                                                  */
+/******************************************************************************************************************************/
+ gboolean Http_fail_if_invalid_acronyme ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
+  { if (request && String_is_valid_acronyme ( Json_get_string ( request, name ) )) return(FALSE);
+    gchar chaine[80];
+    gchar *domain_uuid = (domain ? domain->uuid : "master");
+    g_snprintf ( chaine, sizeof(chaine), "%s is not a valid acronyme", name );
+    Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, chaine, NULL );
+    Info ( __func__, "http", domain_uuid, LOG_ERR, "%s: %s is not a valid acronyme", path, name );
+    return(TRUE);
+  }
+/******************************************************************************************************************************/
 /* Http_get_token: Vérifie le token et le renvoi au format JSON                                                               */
 /* Entrées: le path, le msg libsoup                                                                                           */
 /* Sortie: NULL si le token n'est pas valide                                                                                  */

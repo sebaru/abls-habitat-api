@@ -38,16 +38,14 @@
  gboolean Mnemo_auto_create_WATCHDOG_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *description = Normaliser_chaine ( description_src );                              /* Formatage correct des chaines */
     if ( !description )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for description." );
-       g_free(acro);
        return(FALSE);
      }
 
@@ -55,8 +53,7 @@
                                  "INSERT INTO mnemos_WATCHDOG SET deletable=0, used=1, tech_id='%s', acronyme='%s', "
                                  "libelle='%s', agent_description='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1, agent_description=VALUES(agent_description)",
-                                 tech_id, acro, description, description );
-    g_free(acro);
+                                 tech_id, acronyme, description, description );
     g_free(description);
     return (retour);
   }
@@ -68,24 +65,21 @@
  gboolean Mnemo_auto_create_WATCHDOG_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
-       g_free(acro);
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,                                                                     /* Requete SQL */
                                  "INSERT INTO mnemos_WATCHDOG SET deletable=1, used=1, tech_id='%s', acronyme='%s', libelle='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle)",
-                                 tech_id, acro, libelle );
-    g_free(acro);
+                                 tech_id, acronyme, libelle );
     g_free(libelle);
     return (retour);
   }
@@ -100,17 +94,16 @@
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "restant" ) ) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( element, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( element, "acronyme" ) );
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
     gint   restant  = Json_get_int ( element, "restant" );
     gboolean etat   = Json_get_bool ( element, "etat" );
     if (restant < 0) restant = 0;
-    if (tech_id && acronyme)
+    if (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme ))
      { DB_Write ( domain, "UPDATE mnemos_WATCHDOG SET restant='%d', etat='%d' WHERE tech_id='%s' AND acronyme='%s'",
                   restant, etat, tech_id, acronyme );
      }
-    else Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for watchdog." );
-    if (tech_id)  g_free(tech_id);
-    if (acronyme) g_free(acronyme);
+    else Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+                (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

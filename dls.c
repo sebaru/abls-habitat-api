@@ -500,41 +500,30 @@ end:
     if (Http_fail_if_has_not ( domain, path, msg, request, "old_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "new_acronyme" )) return;
 
-    JsonNode *RootNode = Http_json_node_create (msg);
-    if (!RootNode) return;
-
     gchar *tech_id = Json_get_string ( request, "tech_id" );
     if (!String_is_valid_tech_id ( tech_id ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
 
-    gchar *old_acronyme_safe = Normaliser_chaine ( Json_get_string ( request, "old_acronyme" ) );
-
-    g_strcanon ( Json_get_string( request, "new_acronyme" ), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz_", '_' );
-    gchar *new_acronyme_safe = Normaliser_chaine ( Json_get_string ( request, "new_acronyme" ) );
-    if (!(tech_id && old_acronyme_safe && new_acronyme_safe))
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Normalize error", NULL );
-       goto end;
-     }
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "old_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "new_acronyme" )) return;
+    gchar *old_acronyme = Json_get_string ( request, "old_acronyme" );
+    gchar *new_acronyme = Json_get_string ( request, "new_acronyme" );
 
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:%s', '%s:%s')",
-               tech_id, old_acronyme_safe, tech_id, new_acronyme_safe );
+               tech_id, old_acronyme, tech_id, new_acronyme );
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s', '%s') WHERE tech_id='%s'",
-               old_acronyme_safe, new_acronyme_safe, tech_id );
+               old_acronyme, new_acronyme, tech_id );
     DB_Write ( domain, "UPDATE mappings SET `acronyme` ='%s' WHERE `tech_id` = '%s' AND `acronyme` = '%s'",
-               new_acronyme_safe, tech_id, old_acronyme_safe );
+               new_acronyme, tech_id, old_acronyme );
     DB_Write ( domain, "UPDATE tableau_map SET `acronyme` ='%s' WHERE `tech_id` = '%s' AND `acronyme` = '%s'",
-               new_acronyme_safe, tech_id, old_acronyme_safe );
+               new_acronyme, tech_id, old_acronyme );
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, requete='UPDATE histo_bit SET `acronyme` = \"%s\" "
                        "WHERE `tech_id` = \"%s\" AND `acronyme` = \"%s\"'",
-               new_acronyme_safe, tech_id, old_acronyme_safe );
+               new_acronyme, tech_id, old_acronyme );
     DLS_Compil_with_pattern ( domain, token, tech_id );
     MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" );
-    Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id, old_acronyme_safe, tech_id, new_acronyme_safe );
+    Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id, old_acronyme, tech_id, new_acronyme );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rename done.", NULL );
-end:
-    Json_unref ( RootNode );
-    if (old_acronyme_safe) g_free(old_acronyme_safe);
-    if (new_acronyme_safe) g_free(new_acronyme_safe);
   }
 /******************************************************************************************************************************/
 /* DLS_SET_request_post: Appelé depuis libsoup pour éditer ou creer un dls                                                    */

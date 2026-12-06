@@ -37,16 +37,14 @@
  gboolean Mnemo_auto_create_REGISTRE ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gchar *unite_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
-       g_free(acro);
        return(FALSE);
      }
 
@@ -54,16 +52,14 @@
     if ( !unite )
       { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for unite." );
         g_free(libelle);
-        g_free(acro);
         return(FALSE);
       }
 
     gboolean retour = DB_Write ( domain,
                                  "INSERT INTO mnemos_REGISTRE SET used=1, tech_id='%s',acronyme='%s',libelle='%s',unite='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle), unite=VALUES(unite) ",
-                                 tech_id, acro, libelle, unite );
+                                 tech_id, acronyme, libelle, unite );
     g_free(libelle);
-    g_free(acro);
     g_free(unite);
     return (retour);
   }
@@ -76,10 +72,16 @@
   { if ( !Json_has_member ( element, "tech_id" ) ) return;
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "valeur" ) ) return;
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     DB_Write ( domain, "UPDATE mnemos_REGISTRE as m SET valeur='%f' "
                        "WHERE m.tech_id='%s' AND m.acronyme='%s'",
-                       Json_get_double ( element, "valeur" ),
-                       Json_get_string ( element, "tech_id" ), Json_get_string( element, "acronyme" ) );
+                       Json_get_double ( element, "valeur" ), tech_id, acronyme );
   }
 /******************************************************************************************************************************/
 /* Mnemo_sauver_un_REGISTRE_by_array: Sauve un bit en base de données                                                         */

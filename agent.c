@@ -527,15 +527,12 @@
 /* Sortie : FALSE si erreur                                                                                                   */
 /******************************************************************************************************************************/
  static gboolean Agent_add_mapping ( struct DOMAIN *domain, gchar *agent_tech_id, gchar *agent_acronyme )
-  { gchar *agent_acronyme_safe = Normaliser_chaine ( agent_acronyme );
-    if (!agent_acronyme_safe)
-     { Info ( __func__, "agent", domain->uuid, LOG_ERR, "Normalize error for agent_acronyme." );
+  { if (!String_is_valid_acronyme ( agent_acronyme ))
+     { Info ( __func__, "agent", domain->uuid, LOG_ERR, "Invalid agent_acronyme '%s'", (agent_acronyme ? agent_acronyme : "null") );
        return(FALSE);
      }
-    gboolean retour = DB_Write ( domain, "INSERT IGNORE INTO mappings SET agent_tech_id='%s', agent_acronyme='%s'",
-                                 agent_tech_id, agent_acronyme_safe );
-    g_free(agent_acronyme_safe);
-    return(retour);
+    return ( DB_Write ( domain, "INSERT IGNORE INTO mappings SET agent_tech_id='%s', agent_acronyme='%s'",
+                        agent_tech_id, agent_acronyme ) );
   }
 /******************************************************************************************************************************/
 /* RUN_AGENT_ADD_MONO_request_post: Cree un monostable interne pour l'agent, sans archivage ni mapping                        */
@@ -544,6 +541,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_MONO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
@@ -560,6 +558,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_BI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
@@ -577,6 +576,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_AI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
@@ -598,6 +598,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_AO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
@@ -619,6 +620,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_DI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -635,6 +637,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_CI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
@@ -654,6 +657,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_WATCHDOG_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -669,6 +673,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_HORLOGE_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -684,6 +689,7 @@
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_DO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "mono" ))           return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );

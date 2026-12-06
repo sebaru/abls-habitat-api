@@ -38,25 +38,22 @@
  gboolean Mnemo_auto_create_TEMPO ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
-       g_free(acro);
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,
                                 "INSERT INTO mnemos_TEMPO SET used=1, tech_id='%s',acronyme='%s',libelle='%s' "
                                 " ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle)",
-                                tech_id, acro, libelle );
+                                tech_id, acronyme, libelle );
     g_free(libelle);
-    g_free(acro);
 
     return (retour);
   }

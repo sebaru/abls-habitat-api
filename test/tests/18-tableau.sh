@@ -113,6 +113,14 @@ MAP_ID=$(db_domain_query \
     "SELECT tableau_map_id FROM tableau_map WHERE tableau_id=${TABLEAU_ID} AND tech_id='TEST_DLS' AND acronyme='TEST_DI' LIMIT 1;")
 
 # =============================================================================
+# TEST: POST /tableau/map/add - acronyme invalide rejeté en 400
+# =============================================================================
+log_info "Test: POST /tableau/map/add - acronyme invalide rejeté en 400"
+RESPONSE=$(api_call POST /tableau/map/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"tableau_id\":${TABLEAU_ID},\"tech_id\":\"TEST_DLS\",\"acronyme\":\"BAD'; DROP TABLE tableau_map;--\"}")
+assert_http_status 400 "POST /tableau/map/add acronyme invalide → HTTP 400"
+
+# =============================================================================
 # TEST: POST /tableau/map/set - Modifier l'ordre de l'entrée
 # =============================================================================
 if [[ -n "${MAP_ID}" && "${MAP_ID}" != "NULL" ]]; then

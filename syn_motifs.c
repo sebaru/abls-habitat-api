@@ -37,37 +37,30 @@
 /******************************************************************************************************************************/
  gboolean Synoptique_auto_create_MOTIF ( struct DOMAIN *domain, JsonNode *plugin, gchar *target_tech_id_src, gchar *target_acronyme_src,
                                          gint place )
-  { gchar *target_tech_id, *target_acro;
-    gboolean retour;
+  { gboolean retour;
 
 /******************************************** Préparation de la base du mnemo *************************************************/
-    target_acro = Normaliser_chaine ( target_acronyme_src );                                 /* Formatage correct des chaines */
-    if ( !target_acro )
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Normalize error for target_acro." ); }
-
-    target_tech_id = Normaliser_chaine ( target_tech_id_src );                               /* Formatage correct des chaines */
-    if ( !target_tech_id )
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Normalize error for target_tech_id." ); }
+    if (! (String_is_valid_tech_id ( target_tech_id_src ) && String_is_valid_acronyme ( target_acronyme_src )) )
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Invalid target_tech_id/target_acronyme '%s:%s'",
+              (target_tech_id_src ? target_tech_id_src : "null"), (target_acronyme_src ? target_acronyme_src : "null") );
+       return(FALSE);
+     }
 
     gint dls_id = Json_get_int ( plugin, "dls_id" );
-    if (target_tech_id && target_acro)
-     { gint max_layer;
-       JsonNode *RootNode = Json_create();
-       if (RootNode)
-        { DB_Read ( domain, RootNode, NULL, "SELECT MAX(layer) AS max_layer FROM syns_motifs WHERE dls_id='%d'", dls_id );
-          max_layer = Json_get_int ( RootNode, "max_layer" );
-          Json_unref ( RootNode );
-          retour = DB_Write ( domain,
-                           "INSERT INTO syns_motifs SET "
-                           "dls_id='%d', mnemo_visuel_id=(SELECT mnemo_visuel_id FROM mnemos_VISUEL WHERE tech_id='%s' AND acronyme='%s'), "
-                           "used=1, posx='150', posy='150', angle='0', scale='1', place='%d', layer=%d "
-                           "ON DUPLICATE KEY UPDATE used = 1, place = VALUE(place)",
-                           dls_id, target_tech_id, target_acro, place, max_layer+1  );
-        } else retour = FALSE;
+    gint max_layer;
+    JsonNode *RootNode = Json_create();
+    if (RootNode)
+     { DB_Read ( domain, RootNode, NULL, "SELECT MAX(layer) AS max_layer FROM syns_motifs WHERE dls_id='%d'", dls_id );
+       max_layer = Json_get_int ( RootNode, "max_layer" );
+       Json_unref ( RootNode );
+       retour = DB_Write ( domain,
+                        "INSERT INTO syns_motifs SET "
+                        "dls_id='%d', mnemo_visuel_id=(SELECT mnemo_visuel_id FROM mnemos_VISUEL WHERE tech_id='%s' AND acronyme='%s'), "
+                        "used=1, posx='150', posy='150', angle='0', scale='1', place='%d', layer=%d "
+                        "ON DUPLICATE KEY UPDATE used = 1, place = VALUE(place)",
+                        dls_id, target_tech_id_src, target_acronyme_src, place, max_layer+1  );
      } else retour = FALSE;
 
-    if (target_tech_id) g_free(target_tech_id);
-    if (target_acro)    g_free(target_acro);
     return (retour);
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

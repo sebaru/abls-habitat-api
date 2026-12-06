@@ -521,8 +521,8 @@ for add_route in mono bi; do
     db_domain_query "DELETE FROM ${mnemo_table} WHERE ${mnemo_where};" >/dev/null
 done
 
-# TEST: agent_acronyme échappé dans le mapping par défaut, sous l'identité authentifiée
-log_info "Test: POST /run/agent/add/di - agent_acronyme avec simple quote"
+# TEST: agent_acronyme invalide rejeté en 400, sous l'identité authentifiée
+log_info "Test: POST /run/agent/add/di - agent_acronyme avec simple quote rejeté"
 QUOTE_ACRONYME="RUN_Q',agent_tech_id='HACK"
 QUOTE_ACRONYME_SQL="RUN_Q'',agent_tech_id=''HACK"
 QUOTE_CLEANUP="DELETE FROM mnemos_DI WHERE tech_id='SYS' AND acronyme='${QUOTE_ACRONYME_SQL}';
@@ -531,11 +531,11 @@ db_domain_query "${QUOTE_CLEANUP}" >/dev/null
 RESPONSE=$(api_call_agent POST /run/agent/add/di \
     "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
     "{\"agent_acronyme\":\"${QUOTE_ACRONYME}\",\"description\":\"Quote test\"}")
-assert_http_status 200 "Agent DI avec simple quote dans l'acronyme → HTTP 200"
-assert_db_count mnemos_DI 1 "Agent DI créé avec l'acronyme exact" \
-    "tech_id='SYS' AND acronyme='${QUOTE_ACRONYME_SQL}'"
-assert_db_count mappings 1 "Mapping créé avec l'acronyme exact" \
-    "agent_tech_id='SYS' AND agent_acronyme='${QUOTE_ACRONYME_SQL}'"
+assert_http_status 400 "Agent DI avec simple quote dans l'acronyme → HTTP 400"
+assert_db_count mnemos_DI 0 "Acronyme invalide: aucun mnemo DI créé" \
+    "tech_id='SYS' AND acronyme LIKE 'RUN\\_Q%'"
+assert_db_count mappings 0 "Acronyme invalide: aucun mapping créé" \
+    "agent_acronyme LIKE 'RUN\\_Q%'"
 assert_db_count mappings 0 "Acronyme sans effet sur l'agent_tech_id du mapping" "agent_tech_id='HACK'"
 db_domain_query "${QUOTE_CLEANUP}" >/dev/null
 

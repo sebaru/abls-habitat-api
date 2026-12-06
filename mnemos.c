@@ -43,7 +43,7 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "classe" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))  return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" )) return;
 
     gchar *table, *classe = Json_get_string( request, "classe" );
@@ -55,16 +55,17 @@
            return;
        }
 
-    gchar *tech_id   = Normaliser_chaine ( Json_get_string( request, "tech_id" ) );
-    gchar *acronyme  = Normaliser_chaine ( Json_get_string( request, "acronyme" ) );
+    gchar *tech_id = Json_get_string( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+
+    gchar *acronyme  = Json_get_string( request, "acronyme" );
     gint   archivage = Json_get_int( request, "archivage" );
 
     retour = DB_Write ( domain,
                        "UPDATE %s SET archivage=%d WHERE tech_id='%s' AND acronyme='%s' ",
                         table, archivage, tech_id, acronyme );
 
-    g_free(acronyme);
-    g_free(tech_id);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "MNEMO", "Mnemonics archivage updated: tech_id=%s, acronyme=%s, archivage=%d", 
                 Json_get_string( request, "tech_id" ), Json_get_string( request, "acronyme" ), 
@@ -101,14 +102,17 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, url_param, "classe" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, url_param, "tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, url_param, "acronyme" )) return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string( url_param, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string( url_param, "acronyme" ) );
-    gchar *classe   = Normaliser_chaine ( Json_get_string( url_param, "classe" ) );
+    gchar *tech_id  = Json_get_string( url_param, "tech_id" );
+    gchar *acronyme = Json_get_string( url_param, "acronyme" );
+    gchar *classe   = Json_get_string( url_param, "classe" );
+    /* Motifs de recherche LIKE: une sous-chaine (éventuellement vide) d'acronyme/tech_id reste alphanumérique */
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_alphanum ( classe )) )
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id, acronyme or classe is not alphanum", RootNode ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, "tech_ids_found",
                                "SELECT tech_id, name FROM dls WHERE tech_id LIKE '%%%s%%' ORDER BY tech_id", tech_id );
@@ -117,9 +121,6 @@
                                "SELECT acronyme,libelle FROM dictionnaire WHERE tech_id='%s' AND acronyme LIKE '%%%s%%' "
                                "AND classe='%s' ORDER BY acronyme",
                                 tech_id, acronyme, classe );
-    g_free(acronyme);
-    g_free(tech_id);
-    g_free(classe);
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "List done", RootNode );

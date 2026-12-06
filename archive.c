@@ -47,25 +47,19 @@
     if (!Json_has_member (element, "valeur"))    return(FALSE);
 
     /* Injectés dans une requete SQL imbriquée: Normaliser_chaine ne suffit pas */
-    if (! (String_is_valid_tech_id ( tech_id ) && String_is_alphanum ( acronyme )) )
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
      { Info ( __func__, "archive", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
               (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
        return(FALSE);
      }
-    gchar *tech_id_safe = Normaliser_chaine ( tech_id );
-    gchar *acronyme_safe = Normaliser_chaine ( acronyme );
      /* On met la requete en attente dans la table cleanup pour éviter les délais d'insert en cas de sauvegardes des archives */
-    if (tech_id_safe && acronyme_safe)
-     { DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, "
-                  "requete='INSERT INTO histo_bit (tech_id, acronyme, date_time, valeur) "
-                  "         VALUES(\"%s\", \"%s\", FROM_UNIXTIME(%d.%d),\"%f\") ON DUPLICATE KEY UPDATE valeur=VALUES(valeur)'",
-                  tech_id_safe, acronyme_safe,
-                  Json_get_int    ( element, "date_sec" ),
-                  Json_get_int    ( element, "date_usec" ),
-                  Json_get_double ( element, "valeur" ) );
-     }
-    g_free( tech_id_safe );
-    g_free( acronyme_safe );
+    DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, "
+               "requete='INSERT INTO histo_bit (tech_id, acronyme, date_time, valeur) "
+               "         VALUES(\"%s\", \"%s\", FROM_UNIXTIME(%d.%d),\"%f\") ON DUPLICATE KEY UPDATE valeur=VALUES(valeur)'",
+               tech_id, acronyme,
+               Json_get_int    ( element, "date_sec" ),
+               Json_get_int    ( element, "date_usec" ),
+               Json_get_double ( element, "valeur" ) );
     return(TRUE);
   }
 /******************************************************************************************************************************/
@@ -469,6 +463,13 @@
     if (! (1 <= nbr_courbe && nbr_courbe<=8) )
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Wrong nbr_courbe", NULL ); return; }
 
+    for (gint nbr=1; nbr<=nbr_courbe; nbr++)                /* Injectés dans la requete construite: validation stricte amont */
+     { JsonNode *courbe = json_array_get_element ( Json_get_array ( request, "courbes" ), nbr-1 );
+       if (! (courbe && String_is_valid_tech_id ( Json_get_string ( courbe, "tech_id" ) )
+                     && String_is_valid_acronyme ( Json_get_string ( courbe, "acronyme" ) )) )
+        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "courbe tech_id or acronyme is invalid", NULL ); return; }
+     }
+
 /************************************************ Préparation du buffer JSON **************************************************/
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode)
@@ -529,8 +530,8 @@
        JsonNode *json_courbe = Json_add_object ( RootNode, nom_courbe );
 
        JsonNode *courbe = json_array_get_element ( Json_get_array ( request, "courbes" ), nbr-1 );
-       gchar *tech_id  = Normaliser_chaine ( Json_get_string ( courbe, "tech_id" ) );
-       gchar *acronyme = Normaliser_chaine ( Json_get_string ( courbe, "acronyme" ) );
+       gchar *tech_id  = Json_get_string ( courbe, "tech_id" );
+       gchar *acronyme = Json_get_string ( courbe, "acronyme" );
        gchar *methode_src = Json_get_string ( courbe, "methode" );
        gchar *methode = "AVG";
        if(methode_src)
@@ -560,9 +561,6 @@
         }
 
        first = FALSE;
-
-       g_free(tech_id);
-       g_free(acronyme);
      }
 
     g_snprintf ( chaine, sizeof(chaine), "ORDER BY %s", group_by );

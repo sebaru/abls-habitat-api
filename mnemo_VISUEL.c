@@ -39,13 +39,22 @@
                                      gchar *forme_src, gchar *mode_src, gchar *couleur_src,
                                      gdouble min, gdouble max, gdouble seuil_ntb, gdouble seuil_nb, gdouble seuil_nh, gdouble seuil_nth,
                                      gint nb_decimal, gchar *input_tech_id_src, gchar *input_acronyme_src, gint rw )
-  { gchar *acro, *libelle, *forme, *mode, *couleur, *input_tech_id, *input_acronyme;
+  { gchar *libelle, *forme, *mode, *couleur;
     gboolean retour;
 
 /******************************************** Préparation de la base du mnemo *************************************************/
-    acro       = Normaliser_chaine ( acronyme );                                             /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Normalize error for acronyme." ); }
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
+       return(FALSE);
+     }
+
+    /* input facultatif: la chaine vide est autorisée */
+    if (! (input_tech_id_src  && String_is_alphanum ( input_tech_id_src )  && strlen(input_tech_id_src)  <= 32 &&
+           input_acronyme_src && String_is_alphanum ( input_acronyme_src ) && strlen(input_acronyme_src) <= 64) )
+     { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Invalid input_tech_id/input_acronyme '%s:%s'",
+              (input_tech_id_src ? input_tech_id_src : "null"), (input_acronyme_src ? input_acronyme_src : "null") );
+       return(FALSE);
+     }
 
     libelle    = Normaliser_chaine ( libelle_src );                                          /* Formatage correct des chaines */
     if ( !libelle )
@@ -63,16 +72,7 @@
     if ( !couleur )
      { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Normalize error for couleur." ); }
 
-    input_tech_id  = Normaliser_chaine ( input_tech_id_src );                                /* Formatage correct des chaines */
-    if ( !input_tech_id )
-     { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Normalize error for input_tech_id." ); }
-
-    input_acronyme = Normaliser_chaine ( input_acronyme_src );                               /* Formatage correct des chaines */
-    if ( !input_acronyme )
-     { Info ( __func__, "visuel", domain->uuid, LOG_ERR, "Normalize error for input_acronyme." ); }
-
-
-    if (acro && libelle && forme && mode && couleur && input_tech_id && input_acronyme)
+    if (libelle && forme && mode && couleur)
      { retour = DB_Write( domain,
                           "INSERT INTO mnemos_VISUEL SET "
                           "tech_id='%s', acronyme='%s', used='1', forme='%s', libelle='%s', mode='%s', color='%s', "
@@ -85,18 +85,15 @@
                           "seuil_nth=VALUES(seuil_nth), seuil_nh=VALUES(seuil_nh), "
                           "input_tech_id=VALUES(input_tech_id), input_acronyme=VALUES(input_acronyme), "
                           "rw=VALUES(rw) ",
-                          Json_get_string ( plugin, "tech_id" ), acro, forme, libelle, mode, couleur,
+                          Json_get_string ( plugin, "tech_id" ), acronyme, forme, libelle, mode, couleur,
                           min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,
-                          input_tech_id, input_acronyme, (rw ? TRUE : FALSE) );
+                          input_tech_id_src, input_acronyme_src, (rw ? TRUE : FALSE) );
      } else retour = FALSE;
 
-    if (acro)           g_free(acro);
     if (forme)          g_free(forme);
     if (couleur)        g_free(couleur);
     if (mode)           g_free(mode);
     if (libelle)        g_free(libelle);
-    if (input_tech_id)  g_free(input_tech_id);
-    if (input_acronyme) g_free(input_acronyme);
 
     return (retour);
   }

@@ -193,6 +193,7 @@ Headers requis : `Origin`, `X-ABLS-DOMAIN`, `X-ABLS-SERVER`, `X-ABLS-AGENT`, `X-
 
 La même validation est appliquée directement aux `agent_tech_id` des connecteurs (`*/set`), au `tech_id` de `/dls/set` et au `new_tech_id` de `/dls/rename`. Les valeurs invalides sont refusées avec HTTP 400, sans remplacement silencieux des caractères par `_`.
 Les `server_uuid` des endpoints `*/set` et `/server/*` sont également refusés avec HTTP 400 lorsqu'ils ne respectent pas ce format.
+Les acronymes sont validés par `String_is_valid_acronyme` (1 à 64 caractères `[A-Za-z0-9_]`) : les handlers console (`/mnemos/set`, `/tableau/map/*`, `/message/set`, `/synoptique/clic`, `/synoptique/set_cadran`, `/dls/rename/bit`, `/mapping/set`, courbes de `/archive/get`) et agents (`/run/agent/add/*`, `/run/horloge/*`) répondent HTTP 400, tandis que les flux MQTT/`/run/mnemos/save` ignorent l'élément invalide avec un log WARNING. L'`agent_acronyme` des mappings `_COMMAND_TEXT` reste un texte libre (échappé via `Normaliser_chaine`).
 
 ## Dépannage
 

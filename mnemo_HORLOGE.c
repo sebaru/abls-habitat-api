@@ -38,16 +38,14 @@
  gboolean Mnemo_auto_create_HORLOGE_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *description = Normaliser_chaine ( description_src );                              /* Formatage correct des chaines */
     if ( !description )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for description." );
-       g_free(acro);
        return(FALSE);
      }
 
@@ -55,8 +53,7 @@
                                  "INSERT INTO mnemos_HORLOGE SET deletable=0, used=1, tech_id='%s', acronyme='%s', "
                                  "libelle='%s', agent_description='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1, agent_description=VALUES(agent_description)",
-                                 tech_id, acro, description, description );
-    g_free(acro);
+                                 tech_id, acronyme, description, description );
     g_free(description);
     return (retour);
   }
@@ -68,24 +65,21 @@
  gboolean Mnemo_auto_create_HORLOGE_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
      { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
-       g_free(acro);
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,                                                                     /* Requete SQL */
                                  "INSERT INTO mnemos_HORLOGE SET deletable=1, used=1, tech_id='%s', acronyme='%s', libelle='%s' "
                                  "ON DUPLICATE KEY UPDATE used=1, libelle=IF(deletable=1, VALUES(libelle), libelle)",
-                                 tech_id, acro, libelle );
-    g_free(acro);
+                                 tech_id, acronyme, libelle );
     g_free(libelle);
     return (retour);
   }
@@ -131,6 +125,9 @@
   { if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
     gchar *tech_id  = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     gboolean retour = DB_Write ( domain, "DELETE t FROM mnemos_HORLOGE_ticks AS t INNER JOIN mnemos_HORLOGE AS h ON t.horloge_id = h.mnemo_horloge_id "
@@ -149,6 +146,9 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "heure" ))           return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "minute" ))          return;
     gchar *tech_id  = Json_get_string ( request, "tech_id" );
+    if (!String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tech_id is not a valid tech ID", NULL ); return; }
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     gchar *acronyme = Json_get_string ( request, "acronyme" );
     gint heure             = Json_get_int    ( request, "heure" );
     gint minute            = Json_get_int    ( request, "minute" );
