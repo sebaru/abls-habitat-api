@@ -80,7 +80,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "server_uuid" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))       return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))            return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))         return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "string_id" ))           return;
@@ -88,11 +88,8 @@
     if (!UUID_is_valid ( Json_get_string ( request, "server_uuid" ) ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "server_uuid is not a valid UUID", NULL ); return; }
 
-    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     gchar *agent_tech_id = Json_get_string ( request, "agent_tech_id" );
-
     gchar *server_uuid         = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );
-    gchar *agent_tech_id_safe  = Normaliser_chaine ( agent_tech_id );
     gchar *hostname            = Normaliser_chaine ( Json_get_string( request, "hostname" ) );
     gchar *description         = Normaliser_chaine ( Json_get_string( request, "description" ) );
     gchar *string_id           = Normaliser_chaine ( Json_get_string( request, "string_id" ) );
@@ -102,10 +99,9 @@
                        "server_uuid='%s', agent_tech_id='%s', hostname='%s', description='%s', string_id='%s' "
                        "ON DUPLICATE KEY UPDATE server_uuid=VALUE(server_uuid), hostname=VALUE(hostname), description=VALUE(description),"
                        "string_id=VALUE(string_id) ",
-                        server_uuid, agent_tech_id_safe, hostname, description, string_id );
+                        server_uuid, agent_tech_id, hostname, description, string_id );
 
     g_free(server_uuid);
-    g_free(agent_tech_id_safe);
     g_free(hostname);
     g_free(description);
     g_free(string_id);

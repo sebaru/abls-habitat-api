@@ -67,24 +67,20 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
 
     gchar *agent_tech_id = Json_get_string ( url_param, "agent_tech_id" );
     if (!AGENT_get_classe ( domain, agent_tech_id ))
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Agent not found", NULL ); return; }
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (!agent_tech_id_safe)
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Normalize error for agent_tech_id", NULL ); return; }
-
     JsonNode *RootNode = Http_json_node_create ( msg );
-    if (!RootNode) { g_free(agent_tech_id_safe); return; }
+    if (!RootNode) return;
 
     gboolean retour = DB_Read ( domain, RootNode, "log_facilities",
                                 "SELECT lf.log_facility_id, lf.log_facility FROM agent_log_facilities AS alf "
                                 "INNER JOIN log_facilities AS lf USING (log_facility_id) "
                                 "WHERE alf.agent_tech_id='%s' ORDER BY lf.log_facility",
-                                agent_tech_id_safe );
-    g_free(agent_tech_id_safe);
+                                agent_tech_id );
     if (!retour)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Database error", RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "List of agent log facilities", RootNode );
@@ -98,7 +94,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))   return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "log_facility_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))          return;
 
@@ -108,6 +104,7 @@
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Agent not found", NULL ); return; }
+
     gchar *agent_tech_id = Json_get_string ( Agent_node, "agent_tech_id" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
@@ -122,21 +119,16 @@
      { Json_unref ( Agent_node );
        Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Unknown log_facility_id", RootNode ); return; }
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (!agent_tech_id_safe)
-     { Json_unref ( Agent_node );
-       Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Normalize error for agent_tech_id", RootNode ); return; }
 
     gboolean retour;
     if (enable)
      { retour = DB_Write ( domain, "INSERT IGNORE INTO agent_log_facilities (agent_tech_id, log_facility_id) VALUES ('%s', %d)",
-                           agent_tech_id_safe, log_facility_id );
+                           agent_tech_id, log_facility_id );
      }
     else
      { retour = DB_Write ( domain, "DELETE FROM agent_log_facilities WHERE agent_tech_id='%s' AND log_facility_id=%d",
-                           agent_tech_id_safe, log_facility_id );
+                           agent_tech_id, log_facility_id );
      }
-    g_free(agent_tech_id_safe);
     if (!retour)
      { Json_unref ( Agent_node );
        Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, RootNode ); return; }

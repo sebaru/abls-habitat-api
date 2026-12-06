@@ -58,19 +58,15 @@
 /* Sortie : une chaine statique                                                                                               */
 /******************************************************************************************************************************/
  gchar *AGENT_get_classe ( struct DOMAIN *domain, gchar *agent_tech_id )
-  { if (!domain || !agent_tech_id) return(NULL);
+  { if (!domain || !String_is_valid_tech_id ( agent_tech_id )) return(NULL);
     gboolean retour = FALSE;
 
     JsonNode *RootNode = Json_create();
     if (!RootNode) return(NULL);
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (agent_tech_id_safe)
-     { retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_SHORT, RootNode, NULL,
-                                     "SELECT agent_classe FROM agents WHERE agent_tech_id='%s' LIMIT 1",
-                                     agent_tech_id_safe );
-       g_free(agent_tech_id_safe);
-     }
+    retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_SHORT, RootNode, NULL,
+                                  "SELECT agent_classe FROM agents WHERE agent_tech_id='%s' LIMIT 1",
+                                  agent_tech_id );
     if (!retour || !Json_has_member ( RootNode, "agent_classe" ))
      { Json_unref ( RootNode );
        return(NULL);
@@ -86,24 +82,21 @@
 /* Sortie : un JsonNode contenant la configuration de l'agent                                                                 */
 /******************************************************************************************************************************/
  JsonNode *AGENT_get_config ( struct DOMAIN *domain, gchar *agent_tech_id )
-  { if (!domain || !agent_tech_id) return(NULL);
+  { if (!domain || !String_is_valid_tech_id ( agent_tech_id )) return(NULL);
     gboolean retour = FALSE;
 
     JsonNode *RootNode = Json_create();
     if (!RootNode)
      { Info ( __func__, "agent", domain->uuid, LOG_ERR, "Unable to allocate agent configuration" ); return(NULL); }
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (agent_tech_id_safe)
-     { retour = DB_Read ( domain, RootNode, NULL,
-                          "SELECT a.agent_tech_id, a.agent_classe, a.description, a.server_uuid, s.agent_tech_id AS server_tech_id "
-                          "FROM agents AS a "
-                          "INNER JOIN agent_server AS s USING(server_uuid) "
-                          "WHERE a.agent_tech_id='%s' LIMIT 1",
-                          agent_tech_id_safe );
-       g_free ( agent_tech_id_safe );
-     }
-    else Info ( __func__, "agent", domain->uuid, LOG_ERR, "Unable to normalize agent configuration lookup" );
+    retour = DB_Read ( domain, RootNode, NULL,
+                       "SELECT a.agent_tech_id, a.agent_classe, a.description, a.server_uuid, s.agent_tech_id AS server_tech_id "
+                       "FROM agents AS a "
+                       "INNER JOIN agent_server AS s USING(server_uuid) "
+                        "WHERE a.agent_tech_id='%s' LIMIT 1",
+                       agent_tech_id );
+
+                       else Info ( __func__, "agent", domain->uuid, LOG_ERR, "Invalid agent_tech_id for agent configuration lookup" );
     if (!retour || !Json_has_member ( RootNode, "agent_tech_id" )
         || Check_agent_classe ( Json_get_string ( RootNode, "agent_classe" ) ) == FALSE)
      { Json_unref ( RootNode );
@@ -242,20 +235,16 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
-
-    gchar *agent_tech_id_safe = Normaliser_chaine ( Json_get_string ( url_param, "agent_tech_id" ) );
-    if (!agent_tech_id_safe)
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Normalize error for agent_tech_id", RootNode ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, NULL,
                                 "SELECT a.*, s.agent_tech_id AS server_hostname "
                                 "FROM agents AS a INNER JOIN agent_server AS s USING (server_uuid) "
                                 "WHERE a.agent_tech_id='%s' LIMIT 1",
-                                agent_tech_id_safe );
-    g_free(agent_tech_id_safe);
+                                Json_get_string ( url_param, "agent_tech_id" ) );
 
     if (!retour)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, RootNode ); return; }
@@ -391,7 +380,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "log_level" ))     return;
 
     gint log_level = Json_get_int ( request, "log_level" );
@@ -408,15 +397,9 @@
     gchar *agent_classe  = Json_get_string ( Agent_node, "agent_classe" );
     gchar *agent_tech_id = Json_get_string ( Agent_node, "agent_tech_id" );
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (!agent_tech_id_safe)
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "agent_tech_id invalide", Agent_node );
-       return;
-     }
 
     gboolean retour = DB_Write ( domain, "UPDATE agent_%s SET log_level=%d WHERE agent_tech_id='%s'",
-                                 agent_classe, log_level, agent_tech_id_safe );
-    g_free(agent_tech_id_safe);
+                                 agent_classe, log_level, agent_tech_id );
     if (!retour)
      { Http_Send_json_response ( msg, retour, domain->mysql_last_error, Agent_node );
        return;
@@ -445,7 +428,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))        return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
@@ -457,16 +440,9 @@
     gchar *agent_tech_id  = Json_get_string ( Agent_node, "agent_tech_id" );
     gchar *server_tech_id = Json_get_string ( Agent_node, "server_tech_id" );
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (!agent_tech_id_safe)
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "agent_tech_id invalide", Agent_node );
-       return;
-     }
-
     gboolean enable = Json_get_bool ( request, "enable" );
     gboolean retour = DB_Write ( domain, "UPDATE agent_%s SET enable=%d WHERE agent_tech_id='%s'",
-                                 agent_classe, enable, agent_tech_id_safe );
-    g_free(agent_tech_id_safe);
+                                 agent_classe, enable, agent_tech_id );
     if (!retour)
      { Http_Send_json_response ( msg, retour, domain->mysql_last_error, Agent_node );
        return;
@@ -487,7 +463,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -503,14 +479,8 @@
        return;
      }
 
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
-    if (!agent_tech_id_safe)
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "agent_tech_id invalide", Agent_node );
-       return;
-     }
 
-    gboolean retour = DB_Write ( domain, "DELETE FROM agent_%s WHERE agent_tech_id='%s'", agent_classe, agent_tech_id_safe );
-    g_free(agent_tech_id_safe);
+    gboolean retour = DB_Write ( domain, "DELETE FROM agent_%s WHERE agent_tech_id='%s'", agent_classe, agent_tech_id );
     retour &= Dls_remove_plugin ( domain, agent_tech_id );
     if (!retour)
      { Http_Send_json_response ( msg, retour, domain->mysql_last_error, Agent_node );

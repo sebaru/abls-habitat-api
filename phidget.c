@@ -117,7 +117,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "server_uuid" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "password" ))       return;
@@ -129,7 +129,6 @@
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     gchar *agent_tech_id = Json_get_string ( request, "agent_tech_id" );
     gchar *server_uuid_safe   = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );
-    gchar *agent_tech_id_safe = Normaliser_chaine ( agent_tech_id );
     gchar *hostname_safe      = Normaliser_chaine ( Json_get_string( request, "hostname" ) );
     gchar *description_safe   = Normaliser_chaine ( Json_get_string( request, "description" ) );
     gchar *password_safe      = Normaliser_chaine ( Json_get_string( request, "password" ) );
@@ -140,10 +139,9 @@
                        "server_uuid='%s', agent_tech_id='%s', hostname='%s', description='%s', password='%s', serial='%d' "
                        "ON DUPLICATE KEY UPDATE server_uuid=VALUE(server_uuid), hostname=VALUE(hostname), description=VALUE(description),"
                        "password=VALUE(password), serial=VALUE(serial) ",
-                       server_uuid_safe, agent_tech_id_safe, hostname_safe, description_safe, password_safe, serial );
+                       server_uuid_safe, agent_tech_id, hostname_safe, description_safe, password_safe, serial );
 
     g_free(server_uuid_safe);
-    g_free(agent_tech_id_safe);
     g_free(hostname_safe);
     g_free(description_safe);
     g_free(password_safe);
@@ -184,24 +182,20 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id" )) return;
-
-    gchar *agent_tech_id_safe = Normaliser_chaine ( Json_get_string ( url_param, "agent_tech_id" ) );
-    if (!agent_tech_id_safe) { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Normalize error for agent_tech_id", NULL ); return; }
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
+    gchar *agent_tech_id = Json_get_string ( url_param, "agent_tech_id" );
 
     JsonNode *RootNode = Http_json_node_create (msg);
-    if (!RootNode) { g_free(agent_tech_id_safe); Http_Send_json_response ( msg, FALSE, "Memory error", NULL ); return; }
+    if (!RootNode) { Http_Send_json_response ( msg, FALSE, "Memory error", NULL ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, NULL,
-                                "SELECT * FROM agent_phidget WHERE agent_tech_id='%s' LIMIT 1", agent_tech_id_safe );
+                                "SELECT * FROM agent_phidget WHERE agent_tech_id='%s' LIMIT 1", agent_tech_id );
     if (!retour)
-     { g_free(agent_tech_id_safe);
-       Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode );
+     { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode );
        return;
      }
     if (!Json_has_member ( RootNode, "agent_tech_id" ))
-     { g_free(agent_tech_id_safe);
-       Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Phidget agent not found", RootNode );
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Phidget agent not found", RootNode );
        return;
      }
 
@@ -210,8 +204,7 @@
                         "LEFT JOIN mappings AS map ON m.agent_tech_id = map.agent_tech_id AND m.agent_acronyme = map.agent_acronyme "
                         "LEFT JOIN dictionnaire AS io ON io.classe = m.classe AND io.tech_id = map.tech_id AND io.acronyme = map.acronyme "
                         "WHERE m.agent_tech_id='%s' ORDER BY m.port",
-                        agent_tech_id_safe );
-    g_free ( agent_tech_id_safe );
+                        agent_tech_id );
 
     Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode );
   }

@@ -221,6 +221,10 @@ log_info "Test: GET /agent/get?agent_tech_id=UNKNOWN_TECH"
 RESPONSE=$(api_call GET "/agent/get?agent_tech_id=UNKNOWN_TECH" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
 assert_http_status 404 "GET /agent/get avec agent_tech_id inconnu → HTTP 404"
 
+log_info "Test: GET /agent/get - agent_tech_id invalide rejeté en 400"
+RESPONSE=$(api_call GET "/agent/get?agent_tech_id=BAD'TECH" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+assert_http_status 400 "GET /agent/get agent_tech_id invalide → HTTP 400"
+
 # =============================================================================
 # TEST: POST /run/agent/config - ne crée plus le plugin DLS (créé par les endpoints */set)
 # =============================================================================

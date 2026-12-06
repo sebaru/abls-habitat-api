@@ -339,6 +339,11 @@ else
         "avant=${DLS_COUNT_BEFORE}, après=${DLS_COUNT_AFTER}"
 fi
 
+log_info "Test: DELETE /dls/delete - tech_id invalide rejeté en 400"
+RESPONSE=$(api_call DELETE /dls/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"tech_id":"BAD'\''; DROP TABLE dls;--"}')
+assert_http_status 400 "DELETE /dls/delete tech_id invalide → HTTP 400"
+
 # =============================================================================
 # TEST: POST /run/dls/create - Endpoint supprimé
 # =============================================================================

@@ -74,7 +74,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "server_uuid" ))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))   return;
 
     if (!UUID_is_valid ( Json_get_string ( request, "server_uuid" ) ))
@@ -83,16 +83,14 @@
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 
     gchar *server_uuid_safe   = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );
-    gchar *agent_tech_id_safe = Normaliser_chaine ( Json_get_string( request, "agent_tech_id" ) );
     gchar *description_safe   = Normaliser_chaine ( Json_get_string( request, "description" ) );
 
     retour = DB_Write ( domain,
                         "INSERT INTO agent_gpiod SET server_uuid='%s', agent_tech_id=UPPER('%s'), description='%s' "
                         "ON DUPLICATE KEY UPDATE server_uuid=VALUES(server_uuid), description=VALUES(description)",
-                        server_uuid_safe, agent_tech_id_safe, description_safe );
+                        server_uuid_safe, Json_get_string( request, "agent_tech_id" ), description_safe );
 
     g_free(server_uuid_safe);
-    g_free(agent_tech_id_safe);
     g_free(description_safe);
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
