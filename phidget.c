@@ -116,15 +116,12 @@
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "server_uuid" ))    return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "password" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "serial" ))         return;
-
-    if (!UUID_is_valid ( Json_get_string ( request, "server_uuid" ) ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "server_uuid is not a valid UUID", NULL ); return; }
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     gchar *agent_tech_id = Json_get_string ( request, "agent_tech_id" );

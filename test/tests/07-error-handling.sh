@@ -26,6 +26,55 @@ api_call_capture() {
 }
 
 # =============================================================================
+# TEST: Validation des UUID dans les paramètres et les corps de requête
+# =============================================================================
+for UUID_ROUTE in \
+    'GET /domain/get domain_uuid' \
+    'GET /server/get server_uuid' \
+    'POST /domain/set domain_uuid' \
+    'POST /domain/set_image domain_uuid' \
+    'POST /domain/transfer domain_uuid' \
+    'DELETE /domain/delete domain_uuid' \
+    'POST /user/set_domain domain_uuid' \
+    'POST /user/set user_uuid' \
+    'POST /user/get target_user_uuid' \
+    'POST /server/set/master server_uuid' \
+    'DELETE /server/delete server_uuid' \
+    'POST /audio/set server_uuid' \
+    'POST /gpiod/set server_uuid' \
+    'POST /imsg/set server_uuid' \
+    'POST /meteo/set server_uuid' \
+    'POST /modbus/set server_uuid' \
+    'POST /phidget/set server_uuid' \
+    'POST /shelly/set server_uuid' \
+    'POST /sms/set server_uuid' \
+    'POST /teleinfoedf/set server_uuid' \
+    'POST /ups/set server_uuid'; do
+    read -r UUID_METHOD UUID_PATH UUID_FIELD <<< "${UUID_ROUTE}"
+    if [[ "${UUID_METHOD}" == "GET" ]]; then
+        api_call_capture GET "${UUID_PATH}?${UUID_FIELD}=not-a-uuid" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}"
+    else
+        api_call_capture "${UUID_METHOD}" "${UUID_PATH}" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+            "{\"${UUID_FIELD}\":\"not-a-uuid\"}"
+    fi
+    assert_http_status 400 "${UUID_METHOD} ${UUID_PATH} UUID invalide → HTTP 400"
+    assert_json_field "${RESPONSE}" "api_error" "${UUID_FIELD} is not a valid UUID" \
+        "${UUID_METHOD} ${UUID_PATH} identifie le champ UUID invalide"
+done
+
+for UUID_BODY in '{}' '{"target_user_uuid":null}' '{"target_user_uuid":123}' \
+    '{"target_user_uuid":true}' '{"target_user_uuid":[]}' '{"target_user_uuid":{}}'; do
+    api_call_capture POST /user/get "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${UUID_BODY}"
+    assert_http_status 400 "POST /user/get rejette ${UUID_BODY}"
+    assert_json_field "${RESPONSE}" "api_error" "target_user_uuid is not a valid UUID" \
+        "POST /user/get identifie target_user_uuid"
+done
+
+api_call_capture GET "/domain/get?domain_uuid=00000000-0000-0000-0000-000000000000" \
+    "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}"
+assert_http_status 404 "GET /domain/get UUID valide inconnu → HTTP 404"
+
+# =============================================================================
 # TEST: Payload JSON malformé
 # =============================================================================
 log_info "Test: POST /camera/add avec JSON malformé → 400"

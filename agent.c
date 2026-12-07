@@ -96,7 +96,6 @@
                         "WHERE a.agent_tech_id='%s' LIMIT 1",
                        agent_tech_id );
 
-                       else Info ( __func__, "agent", domain->uuid, LOG_ERR, "Invalid agent_tech_id for agent configuration lookup" );
     if (!retour || !Json_has_member ( RootNode, "agent_tech_id" )
         || Check_agent_classe ( Json_get_string ( RootNode, "agent_classe" ) ) == FALSE)
      { Json_unref ( RootNode );

@@ -132,7 +132,7 @@ end_user:
   {
     if (!Http_is_authorized ( domain, token, path, msg, 2 )) return;
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, request, "user_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "user_uuid")) return;
 
     struct DOMAIN *master  = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );
@@ -291,7 +291,7 @@ end_user:
     struct DOMAIN *master = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "target_user_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "target_user_uuid")) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -384,7 +384,7 @@ end_user:
     /*if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;*/
     Http_print_request ( NULL, token, path );
     struct DOMAIN *master = DOMAIN_tree_get ("master");
-    if (Http_fail_if_has_not ( NULL, path, msg, request, "domain_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( NULL, path, msg, request, "domain_uuid")) return;
     struct DOMAIN *domain = DOMAIN_tree_get ( Json_get_string ( request, "domain_uuid" ) );
 
     if (!domain) { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Domain not found", NULL ); return; }
