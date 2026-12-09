@@ -493,9 +493,9 @@
     gint parent_id = Json_get_int ( SynNode, "parent_id" );
 
     if (delete_sub == TRUE)                                                                  /* suppression des sous-éléments */
-     { gboolean retour = DB_Write ( domain,
-                                    "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
-                                    syn_id, user_access_level );
+     { retour = DB_Write ( domain,
+                           "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
+                           syn_id, user_access_level );
 
        if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
        Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted with delete_sub=TRUE",
@@ -749,7 +749,7 @@
 
     gint syn_id = Json_get_int ( RootNode, "syn_id" );
 /*---------------------------------------------- Lit les données du syn lui-meme ---------------------------------------------*/
-    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d'", syn_id ); 
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d'", syn_id );
 
 /*---------------------------------------------- Envoi les données des synoptiques parents -----------------------------------*/
     JsonArray *parents = Json_add_array ( RootNode, "parent_syns" );

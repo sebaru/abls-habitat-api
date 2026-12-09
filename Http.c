@@ -44,9 +44,8 @@
     return(request);
   }
 /******************************************************************************************************************************/
-/* Http_Check_Agent_Signature: Vérifie qu'un message est correctement signé                                                   */
-/* Entrée: le messages                                                                                                        */
-/* Sortie: TRUE si OK                                                                                                         */
+/* Http_Check_Agent_signature: Vérifie les en-têtes et la signature d'une requête agent                                      */
+/* Sorties: domaine trouvé et en-têtes agent; FALSE envoie une réponse HTTP d'erreur                                         */
 /******************************************************************************************************************************/
  static gboolean Http_Check_Agent_signature ( gchar *path, SoupServerMessage *msg, struct DOMAIN **domain_p, struct ABLS_HEADERS *abls_headers )
   { SoupMessageHeaders *headers = soup_server_message_get_request_headers ( msg );
@@ -56,6 +55,7 @@
        return(FALSE);
      }
 
+    /* Origin est obligatoire, mais ne fait pas partie des données signées. */
     gchar *origin      = soup_message_headers_get_one ( headers, "Origin" );
     if (!origin)
      { Info ( __func__, "http", "master", LOG_ERR, "'%s' -> Bad Request, Origin Header is missing", path );
@@ -94,6 +94,7 @@
        return(FALSE);
      }
 
+    /* Le timestamp est signé; sa fraîcheur n'est pas vérifiée ici. */
     gchar *timestamp = soup_message_headers_get_one ( headers, "X-ABLS-TIMESTAMP" );
     if (!timestamp)
      { Info ( __func__, "http", "master", LOG_ERR, "'%s' -> Bad Request, X-ABLS-TIMESTAMP Header is missing", path );
@@ -119,6 +120,7 @@
        return(FALSE);
      }
 
+    /* Le domaine fournit le secret utilisé pour recalculer la signature. */
     struct DOMAIN *domain = (*domain_p) = DOMAIN_tree_get ( domain_uuid );
     if( domain == NULL )
      { Info ( __func__, "http", "master", LOG_WARNING, "'%s' -> Domain '%s' not found in tree", path, domain_uuid );
@@ -135,7 +137,8 @@
 
     unsigned char hash_bin[EVP_MAX_MD_SIZE];
     gint md_len;
-    EVP_MD_CTX *mdctx = EVP_MD_CTX_new();                                                                   /* Calcul du SHA1 */
+    /* SHA-256 porte sur la concaténation exacte des champs ci-dessous et du corps brut. */
+    EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
     EVP_DigestInit_ex(mdctx, EVP_sha256(), NULL);
     EVP_DigestUpdate(mdctx, domain_uuid,   strlen(domain_uuid));
     EVP_DigestUpdate ( mdctx, abls_headers->server_uuid,   strlen(abls_headers->server_uuid));
@@ -145,6 +148,7 @@
     EVP_DigestUpdate(mdctx, timestamp,     strlen(timestamp));
     EVP_DigestFinal_ex(mdctx, hash_bin, &md_len);
     EVP_MD_CTX_free(mdctx);
+    /* La signature transmise est le condensat SHA-256 encodé en Base64. */
     gchar local_signature[64];
     EVP_EncodeBlock( local_signature, hash_bin, 32 ); /* 256 bits -> 32 bytes */
 
