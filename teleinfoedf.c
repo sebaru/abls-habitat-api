@@ -1,6 +1,6 @@
 /******************************************************************************************************************************/
 /* teleinfoedf.c                      Gestion des teleinfoedf dans l'API HTTP WebService                                      */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                19.06.2022 09:24:49 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                19.06.2022 09:24:49 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*

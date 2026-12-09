@@ -1,6 +1,6 @@
 /******************************************************************************************************************************/
 /* ia.c                         Proxy asynchrone des fournisseurs IA pour le D.L.S                                            */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                         01.11.2026 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                         01.11.2026 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 

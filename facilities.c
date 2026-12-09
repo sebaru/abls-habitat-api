@@ -1,6 +1,6 @@
 /******************************************************************************************************************************/
 /* facilities.c                 Gestion des facilities de log des agents dans l'API HTTP WebService                           */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                11.10.2026 10:00:00 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                11.10.2026 10:00:00 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*

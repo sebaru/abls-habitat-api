@@ -1,6 +1,6 @@
 /******************************************************************************************************************************/
 /* memcache.c          Gestion du pool de clients memcached partagé par tous les domaines                                     */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                18.11.2026 19:40:00 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                18.11.2026 19:40:00 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
