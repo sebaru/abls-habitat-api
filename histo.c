@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* histo.c              Déclaration des fonctions pour la gestion des historiques                                             */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                06.11.2022 15:22:49 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                06.11.2022 15:22:49 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * message.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -36,7 +36,10 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void HISTO_ACQUIT_request_post ( struct DOMAIN *domain, JsonNode *token, gchar *path, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id")) return;
+  { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
+    Http_print_request ( domain, token, path );
+
+    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id")) return;
 
     gchar *tech_id = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
     gchar *name    = Normaliser_chaine ( Json_get_string ( token, "given_name" ) );
@@ -47,7 +50,7 @@
 
     g_free(tech_id);
     g_free(name);
-    MQTT_Send_to_domain ( domain, "DLS", "ACQUIT", request );
+    MQTT_Send_to_domain ( domain, request, "DLS/ACQUIT" );
     if (!retour) { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, NULL ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S acquitté", NULL );
   }
@@ -58,7 +61,9 @@
 /******************************************************************************************************************************/
  void HISTO_ALIVE_request_get ( struct DOMAIN *domain, JsonNode *token, gchar *path, SoupServerMessage *msg, JsonNode *url_param )
   { gchar chaine[256];
-    /*if (Http_fail_if_has_not ( domain, path, msg, url_param, "tech_id")) return;*/
+    if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
+    Http_print_request ( domain, token, path );
+
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
@@ -83,7 +88,11 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void HISTO_SEARCH_request_get ( struct DOMAIN *domain, JsonNode *token, gchar *path, SoupServerMessage *msg, JsonNode *url_param )
-  { if (Http_fail_if_has_not ( domain, path, msg, url_param, "search")) return;
+  { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
+    Http_print_request ( domain, token, path );
+
+    if (Http_fail_if_has_not ( domain, path, msg, url_param, "search")) return;
+    if (Http_fail_if_has_not ( domain, path, msg, url_param, "period")) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -91,14 +100,24 @@
     gchar *search = Normaliser_chaine ( Json_get_string ( url_param, "search" ) );
     if (!search) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", RootNode ); return; }
 
+    gchar *period = Json_get_string ( url_param, "period" );
+    if      (!strcasecmp(period, "1d"))  period = "1 DAY";
+    else if (!strcasecmp(period, "1w"))  period = "1 WEEK";
+    else if (!strcasecmp(period, "1m"))  period = "1 MONTH";
+    else if (!strcasecmp(period, "3m"))  period = "3 MONTH";
+    else if (!strcasecmp(period, "6m"))  period = "6 MONTH";
+    else if (!strcasecmp(period, "12m")) period = "12 MONTH";
+    else                                   period = "1 DAY";
+
     gboolean retour = DB_Read ( domain, RootNode, "histo_msgs", "SELECT *, "
                                 "MATCH ( tech_id, acronyme, libelle, syn_page, dls_shortname, nom_ack ) "
                                 "AGAINST ('%s' IN BOOLEAN MODE ) "
                                 "AS score "
                                 "FROM histo_msgs WHERE "
-                                "MATCH ( tech_id, acronyme, libelle, syn_page, dls_shortname, nom_ack ) "
-                                "AGAINST ('%s' IN BOOLEAN MODE ) "
-                                "ORDER BY date_create DESC LIMIT 1000", search, search );
+                                "date_create >= DATE_SUB(NOW(), INTERVAL %s) "
+                                "AND MATCH ( tech_id, acronyme, libelle, syn_page, dls_shortname, nom_ack ) "
+                                "AGAINST ('%s' IN BOOLEAN MODE ) LIMIT 1000",
+                                search, period, search );
 
     g_free(search);
 
@@ -122,10 +141,15 @@
        if (!Json_has_member(source, "date_create")) return;
      }
 
-    gchar *tech_id     = Normaliser_chaine ( Json_get_string ( source, "tech_id") );
-    gchar *acronyme    = Normaliser_chaine ( Json_get_string ( source, "acronyme") );
+    gchar *tech_id  = Json_get_string ( source, "tech_id");
+    gchar *acronyme = Json_get_string ( source, "acronyme");
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "histo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     if (Json_get_bool ( source, "alive" ) == TRUE)                                                      /* Apparition message */
-     { Info_new ( __func__, LOG_DEBUG, domain, "Received MSG '%s:%s' = 1", tech_id, acronyme );
+     { Info ( __func__, "histo", domain->uuid, LOG_DEBUG, "Received MSG '%s:%s' = 1", tech_id, acronyme );
                                                                     /* Met a zero toutes les instances précédentes du message */
        DB_Write ( domain, "UPDATE histo_msgs SET date_fin=NOW() WHERE tech_id='%s' AND acronyme='%s' AND date_fin IS NULL", tech_id, acronyme );
 
@@ -143,7 +167,7 @@
        g_free(libelle);
      }
     else
-     { Info_new ( __func__, LOG_DEBUG, domain, "Received MSG '%s:%s' = 0", tech_id, acronyme );
+     { Info ( __func__, "histo", domain->uuid, LOG_DEBUG, "Received MSG '%s:%s' = 0", tech_id, acronyme );
        gchar *date_fin = Normaliser_chaine ( Json_get_string ( source, "date_fin") );
        DB_Write ( domain, "UPDATE histo_msgs SET date_fin='%s' WHERE tech_id='%s' AND acronyme='%s' AND date_fin IS NULL",
                   date_fin, tech_id, acronyme );
@@ -152,8 +176,6 @@
                  "WHERE tech_id='%s' AND acronyme='%s' ORDER BY date_fin DESC LIMIT 1", tech_id, acronyme );
        g_free(date_fin);
      }
-    g_free(acronyme);
-    g_free(tech_id);
     MQTT_Send_to_browsers ( domain, "DLS_HISTO", Json_get_string ( source, "syn_page" ), source );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

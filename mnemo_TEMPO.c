@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* mnemo_TEMPO.c              Déclaration des fonctions pour la gestion des tempo.c                                           */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                     sam. 09 mars 2013 11:47:18 CET */
+/* Projet Abls-Habitat                   Gestion d'habitat                                     sam. 09 mars 2013 11:47:18 CET */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * mnemo_TEMPO.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,25 +38,22 @@
  gboolean Mnemo_auto_create_TEMPO ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for libelle." );
-       g_free(acro);
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
        return(FALSE);
      }
 
     gboolean retour = DB_Write ( domain,
                                 "INSERT INTO mnemos_TEMPO SET used=1, tech_id='%s',acronyme='%s',libelle='%s' "
                                 " ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle)",
-                                tech_id, acro, libelle );
+                                tech_id, acronyme, libelle );
     g_free(libelle);
-    g_free(acro);
 
     return (retour);
   }

@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* users.c                      Gestion des users dans l'API HTTP WebService                                                  */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                09.04.2022 21:33:35 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                09.04.2022 21:33:35 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * users.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -41,6 +41,7 @@
     DB_Write ( master, "INSERT INTO users_grants SET user_uuid=(SELECT user_uuid FROM users WHERE email LIKE '%s'), "
                        " domain_uuid='%s', access_level='%d' ON DUPLICATE KEY UPDATE user_uuid=user_uuid",
                Json_get_string ( invite, "email" ), Json_get_string ( invite, "domain_uuid" ), Json_get_int ( invite, "access_level" ) );
+    DB_Cache_invalidate ( master );
   }
 /******************************************************************************************************************************/
 /* USER_PROFIL_request_get: renvoi le profil utilisateur vis à vis du token recu                                              */
@@ -72,25 +73,25 @@
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); goto end_user; }
 
     if (!Json_has_member ( RootNode, "user_uuid" ))
-     { Info_new ( __func__, LOG_NOTICE, NULL, "First request of a new user '%s'. Creating entry in database", email );
-       gchar *user_uuid = Json_get_string ( token, "sub" );
+     { Info ( __func__, "user", "master", LOG_NOTICE, "First request of a new user '%s'. Creating entry in database", email );
        retour = DB_Write ( master, "INSERT INTO users SET user_uuid='%s', email='%s', username='%s', enable=1 ",
                                    user_uuid, email, username );
        if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); goto end_user; }
+       DB_Cache_invalidate ( master );
        gchar body[2048];
        g_snprintf ( body, sizeof(body), "Bonjour %s, <br>Votre compte a été créé. <br>Cliquez sur le lien ci dessous pour accéder à ABLS-Habitat.", Json_get_string ( token , "name" ) );
        Send_mail ( "Votre compte a été créé.", Json_get_string ( token , "email" ), body );
-     } else Info_new ( __func__, LOG_NOTICE, NULL, "User '%s' ('%s') found.", user_uuid, email );
+     } else Info ( __func__, "user", "master", LOG_NOTICE, "User '%s' ('%s') found.", user_uuid, email );
 
 
     retour =  DB_Read ( master, RootNode, "invites", "SELECT * FROM users_invite WHERE email='%s'", email );
-    if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); goto end_user; }
-    Json_node_foreach_array_element ( RootNode, "invites", User_handle_one_invite, token );
+    if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); goto end_user; }
+    Json_foreach_array_element ( RootNode, "invites", User_handle_one_invite, token );
     DB_Write ( master, "DELETE FROM users_invite WHERE email ='%s'", email );
 
     retour = DB_Read ( master, RootNode, NULL,
                        "SELECT u.user_uuid,u.email,u.username,u.enable, "
-                       "u.default_domain_uuid, d.domain_name AS default_domain_name, d.notif AS domain_notification, "
+                       "u.default_domain_uuid, d.domain_name AS default_domain_name, d.notif_info AS domain_notification, d.notif_warning AS domain_notification_warning, "
                        "'%s' AS mqtt_hostname, '%d' AS mqtt_port, '%d' AS mqtt_over_ssl, d.browser_password, g.access_level "
                        "FROM users AS u "
                        "LEFT JOIN domains AS d ON (d.domain_uuid = u.default_domain_uuid) "
@@ -100,12 +101,20 @@
                        Json_get_int    ( Global.config, "mqtt_port" ) + 1,
                        Json_get_bool   ( Global.config, "mqtt_over_ssl" ),
                        email, username );
-    Json_node_add_string ( RootNode, "abls_api_version", ABLS_API_VERSION );
+    Json_add_string ( RootNode, "abls_api_version", ABLS_API_VERSION );
 
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); goto end_user; }
-    Json_node_add_string ( RootNode, "home_url",        Json_get_string ( Global.config, "home_url" ) );
-    Json_node_add_string ( RootNode, "console_url",     Json_get_string ( Global.config, "console_url" ) );
-    Json_node_add_string ( RootNode, "static_data_url", Json_get_string ( Global.config, "static_data_url" ) );
+    Json_add_string ( RootNode, "name",               Json_get_string ( token, "name" ) );
+    Json_add_string ( RootNode, "given_name",         Json_get_string ( token, "given_name" ) );
+    Json_add_string ( RootNode, "preferred_username", Json_get_string ( token, "preferred_username" ) );
+    Json_add_string ( RootNode, "home_url",           Json_get_string ( Global.config, "home_url" ) );
+    Json_add_string ( RootNode, "console_url",        Json_get_string ( Global.config, "console_url" ) );
+    Json_add_string ( RootNode, "static_data_url",    Json_get_string ( Global.config, "static_data_url" ) );
+    gchar account_url[256];
+    g_snprintf ( account_url, sizeof(account_url), "%s/realms/%s/account",
+                 Json_get_string ( Global.config, "idp_url" ),
+                 Json_get_string ( Global.config, "idp_realm" ) );
+    Json_add_string ( RootNode, "account_url", account_url );
 
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "this is your profil", RootNode );
 
@@ -123,13 +132,13 @@ end_user:
   {
     if (!Http_is_authorized ( domain, token, path, msg, 2 )) return;
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, request, "user_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "user_uuid")) return;
 
     struct DOMAIN *master  = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );
     gchar *domain_uuid     = Json_get_string ( domain->config, "domain_uuid" );
 
-    JsonNode *Target_user = Json_node_create ();
+    JsonNode *Target_user = Http_json_node_create ( msg );
     if (!Target_user) return;
 
     gchar *target_user_uuid = Normaliser_chaine ( Json_get_string ( request, "user_uuid" ) );
@@ -139,7 +148,7 @@ end_user:
     g_free(target_user_uuid);
 
     if (!Json_has_member ( Target_user, "user_uuid" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "User not found", NULL ); json_node_unref(Target_user); return; }
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "User not found", NULL ); Json_unref(Target_user); return; }
 
     gboolean set=FALSE;
     gchar requete[1024];
@@ -231,10 +240,11 @@ end_user:
     g_snprintf( add, sizeof(add), " WHERE users.user_uuid='%s' AND domain_uuid='%s' AND (access_level < %d OR users.user_uuid='%s')",
                 Json_get_string ( Target_user, "user_uuid" ), Json_get_string ( domain->config, "domain_uuid" ), user_access_level, Json_get_string ( token, "sub" ) );
     g_strlcat ( requete, add, sizeof(requete) );
-    json_node_unref (Target_user);
+    Json_unref (Target_user);
 
     gboolean retour =  DB_Write ( master, requete );
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
+    DB_Cache_invalidate ( master );                    /* Rend la revocation de droits immédiate */
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "User modified", NULL );
   }
 /******************************************************************************************************************************/
@@ -249,14 +259,24 @@ end_user:
     if (Http_fail_if_has_not ( domain, path, msg, request, "longitude")) return;
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
-    gchar *email     = Normaliser_chaine ( Json_get_string ( token , "email" ) );
-    gboolean retour = DB_Write ( master, "UPDATE users SET latitude='%f', longitude='%f' WHERE email='%s'",
+    gchar *user_uuid = Normaliser_chaine ( Json_get_string ( token , "sub" ) );
+    gboolean retour = DB_Write ( master, "INSERT INTO users_gps SET user_uuid='%s', latitude='%f', longitude='%f', date_time=NOW()",
+                                 user_uuid,
                                  Json_get_double ( request, "latitude" ),
-                                 Json_get_double ( request, "longitude" ),
-                                 email );
-    g_free(email);
+                                 Json_get_double ( request, "longitude" ) );
+    g_free(user_uuid);
 
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
+
+    JsonNode *mqtt_node = Json_create ();
+    if (mqtt_node)
+     { Json_add_string ( mqtt_node, "email",      Json_get_string ( token, "email" ) );
+       Json_add_double ( mqtt_node, "latitude",   Json_get_double ( request, "latitude" ) );
+       Json_add_double ( mqtt_node, "longitude",  Json_get_double ( request, "longitude" ) );
+       MQTT_Send_to_domain ( domain, mqtt_node, "SET_GPS/%s", Json_get_string ( token, "sub" ) );
+       Json_unref ( mqtt_node );
+     }
+
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "GPS User modified", NULL );
   }
 /******************************************************************************************************************************/
@@ -271,20 +291,21 @@ end_user:
     struct DOMAIN *master = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "target_user_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "target_user_uuid")) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
     gchar *target_user_uuid = Normaliser_chaine ( Json_get_string ( request, "target_user_uuid" ) );
-    gboolean retour =  DB_Read ( master, RootNode, NULL,
-                                "SELECT u.user_uuid, u.username, u.email, u.enable, u.xmpp, u.phone, "
-                                "u.free_sms_api_user, u.free_sms_api_key, "
-                                "g.can_send_txt_cde, g.wanna_be_notified, g.access_level "
-                                "FROM users_grants AS g INNER JOIN users AS u USING(user_uuid) "
-                                "WHERE g.domain_uuid='%s' AND u.user_uuid='%s' AND (g.access_level<%d OR u.user_uuid='%s') ORDER BY g.access_level",
-                                Json_get_string ( domain->config, "domain_uuid" ), target_user_uuid,
-                                user_access_level, Json_get_string ( token, "sub" ) );
+    gboolean retour =  DB_Read_with_cache ( master, DB_CACHE_TTL_CONFIG, RootNode, NULL,
+                                           "SELECT u.user_uuid, u.email, u.enable, u.xmpp, u.phone, "
+                                           "u.free_sms_api_user, u.free_sms_api_key, "
+                                           "g.can_send_txt_cde, g.wanna_be_notified, g.access_level "
+                                           "FROM users_grants AS g INNER JOIN users AS u USING(user_uuid) "
+                                           "WHERE g.domain_uuid='%s' AND u.user_uuid='%s' "
+                                           "AND (g.access_level<%d OR u.user_uuid='%s') ORDER BY g.access_level",
+                                           Json_get_string ( domain->config, "domain_uuid" ), target_user_uuid,
+                                           user_access_level, Json_get_string ( token, "sub" ) );
     g_free(target_user_uuid);
 
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
@@ -305,11 +326,11 @@ end_user:
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gboolean retour =  DB_Read ( master, RootNode, "users",
-                                "SELECT u.user_uuid, u.username, u.email, u.enable, g.access_level "
-                                "FROM users_grants AS g INNER JOIN users AS u USING(user_uuid) "
-                                "WHERE g.domain_uuid='%s' AND g.access_level<=%d ORDER BY g.access_level",
-                                Json_get_string ( domain->config, "domain_uuid" ), user_access_level );
+    gboolean retour =  DB_Read_with_cache ( master, DB_CACHE_TTL_CONFIG, RootNode, "users",
+                                            "SELECT u.user_uuid, u.username, u.email, u.enable, g.access_level "
+                                            "FROM users_grants AS g INNER JOIN users AS u USING(user_uuid) "
+                                            "WHERE g.domain_uuid='%s' AND g.access_level<=%d ORDER BY g.access_level",
+                                            Json_get_string ( domain->config, "domain_uuid" ), user_access_level );
 
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
@@ -363,7 +384,7 @@ end_user:
     /*if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;*/
     Http_print_request ( NULL, token, path );
     struct DOMAIN *master = DOMAIN_tree_get ("master");
-    if (Http_fail_if_has_not ( NULL, path, msg, request, "domain_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( NULL, path, msg, request, "domain_uuid")) return;
     struct DOMAIN *domain = DOMAIN_tree_get ( Json_get_string ( request, "domain_uuid" ) );
 
     if (!domain) { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Domain not found", NULL ); return; }
@@ -386,19 +407,19 @@ end_user:
 /* Entrées: les elements libsoup                                                                                              */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
- void RUN_USERS_WANNA_BE_NOTIFIED_request_get ( struct DOMAIN *domain, gchar *path, gchar *agent_uuid, SoupServerMessage *msg, JsonNode *url_param )
+ void RUN_USERS_WANNA_BE_NOTIFIED_request_get ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *url_param )
   { JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
-    gboolean retour = DB_Read_with_cache ( master, 30, RootNode, "recipients",
+    gboolean retour = DB_Read_with_cache ( master, DB_CACHE_TTL_CONFIG, RootNode, "recipients",
                                            "SELECT email, username, phone, free_sms_api_user, free_sms_api_key, xmpp "
                                            "FROM users INNER JOIN users_grants USING (user_uuid) "
                                            "WHERE enable=1 AND wanna_be_notified=1 AND domain_uuid='%s'",
                                            Json_get_string ( domain->config, "domain_uuid" ) );
 
-    Json_node_add_bool ( RootNode, "api_cache", TRUE );                                     /* Active la cache sur les agents */
+    Json_add_bool ( RootNode, "api_cache", TRUE );                                     /* Active la cache sur les agents */
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Recipients List OK", RootNode );
   }
@@ -407,7 +428,7 @@ end_user:
 /* Entrées: les elements libsoup                                                                                              */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
- void RUN_USER_CAN_SEND_TXT_CDE_request_post ( struct DOMAIN *domain, gchar *path, gchar *agent_uuid, SoupServerMessage *msg, JsonNode *request )
+ void RUN_USER_CAN_SEND_TXT_CDE_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
   {
     gchar *critere = NULL;
          if ( Json_has_member ( request, "phone" ) ) critere = "phone";
@@ -422,13 +443,13 @@ end_user:
 
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
-    gboolean retour = DB_Read_with_cache ( master, 30, RootNode, NULL,
+    gboolean retour = DB_Read_with_cache ( master, DB_CACHE_TTL_CONFIG, RootNode, NULL,
                                            "SELECT email, username, xmpp, phone, can_send_txt_cde "
                                            "FROM users INNER JOIN users_grants USING (user_uuid) "
                                            "WHERE enable=1 AND domain_uuid='%s' AND %s='%s'",
                                            Json_get_string ( domain->config, "domain_uuid" ), critere, critere_value );
     g_free(critere_value);
-    Json_node_add_bool ( RootNode, "api_cache", TRUE );                                     /* Active la cache sur les agents */
+    Json_add_bool ( RootNode, "api_cache", TRUE );                                     /* Active la cache sur les agents */
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "User can_send_txt sent", RootNode );
   }

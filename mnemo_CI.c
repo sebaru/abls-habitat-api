@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* mnemo_CI.c      Déclaration des fonctions pour la gestion des compteurs d'impulsions                                       */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                     mar. 07 déc. 2010 17:26:52 CET */
+/* Projet Abls-Habitat                   Gestion d'habitat                                     mar. 07 déc. 2010 17:26:52 CET */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * mnemo_CI.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -31,41 +31,82 @@
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
 
 /******************************************************************************************************************************/
-/* Mnemo_auto_create_CI: Ajout ou modifie le mnemo en parametre                                                               */
-/* Entrée: un mnemo, et un flag d'edition ou d'ajout                                                                          */
-/* Sortie: -1 si erreur, ou le nouvel id si ajout, ou 0 si modification OK                                                    */
+/* Mnemo_auto_create_CI_from_agent: Ajoute un mnemonique dans la base via le tech_id depuis une demande d'un agent            */
+/* Entrée: le tech_id, l'acronyme, la description agent, l'unite et l'archivage                                               */
+/* Sortie: FALSE si erreur                                                                                                    */
 /******************************************************************************************************************************/
- gboolean Mnemo_auto_create_CI ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gchar *unite_src )
+ gboolean Mnemo_auto_create_CI_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src,
+                                             gchar *unite_src, gint archivage )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
-    gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
-    if ( !libelle )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for libelle." );
-       g_free(acro);
+    gchar *description = Normaliser_chaine ( description_src );                              /* Formatage correct des chaines */
+    if ( !description )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for description." );
        return(FALSE);
      }
 
     gchar *unite = Normaliser_chaine ( unite_src );                                          /* Formatage correct des chaines */
     if ( !unite )
-      { Info_new ( __func__, LOG_ERR, domain, "Normalize error for unite." );
-        g_free(libelle);
-        g_free(acro);
-        return(FALSE);
-      }
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for unite." );
+       g_free(description);
+       return(FALSE);
+     }
 
-    gboolean retour = DB_Write ( domain,
-                                 "INSERT INTO mnemos_CI SET used=1, tech_id='%s',acronyme='%s',libelle='%s',unite='%s' "
-                                 " ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle), unite=VALUES(unite) ",
-                                 tech_id, acro, libelle, unite );
+    gboolean retour = DB_Write ( domain,                                                                     /* Requete SQL */
+                                 "INSERT INTO mnemos_CI SET deletable=0, used=1, tech_id='%s', acronyme='%s', "
+                                 "libelle='%s', agent_description='%s', unite='%s', archivage='%d' "
+                                 "ON DUPLICATE KEY UPDATE deletable=0, used=1, "
+                                 "agent_description=VALUES(agent_description), unite=VALUES(unite), archivage=VALUES(archivage)",
+                                 tech_id, acronyme, description, description, unite, archivage );
     g_free(unite);
-    g_free(libelle);
-    g_free(acro);
+    g_free(description);
+    return(retour);
+  }
+/******************************************************************************************************************************/
+/* Mnemo_auto_create_CI_from_dls: Ajoute un mnemonique dans la base via le tech_id depuis une demande dls                     */
+/* Entrée: le tech_id, l'acronyme, le libelle et l'unite                                                                      */
+/* Sortie: FALSE si erreur                                                                                                    */
+/******************************************************************************************************************************/
+ gboolean Mnemo_auto_create_CI_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gchar *unite_src )
+  {
+/******************************************** Préparation de la base du mnemo *************************************************/
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
+       return(FALSE);
+     }
+
+    gboolean retour = DB_Write ( domain,                                                                       /* Requete SQL */
+                                 "INSERT INTO mnemos_CI SET deletable=1, used=1, tech_id=UPPER('%s'), acronyme='%s' "
+                                 "ON DUPLICATE KEY UPDATE used=1",
+                                 tech_id, acronyme );
+
+    if (libelle_src)
+     { gchar *libelle = Normaliser_chaine ( libelle_src );                                   /* Formatage correct des chaines */
+       if ( !libelle )
+        { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." ); }
+       else
+        { retour &= DB_Write ( domain,                                                                         /* Requete SQL */
+                               "UPDATE mnemos_CI SET libelle='%s' WHERE tech_id='%s' AND acronyme='%s'", libelle, tech_id, acronyme );
+          g_free(libelle);
+        }
+     }
+
+    if (unite_src)
+     { gchar *unite = Normaliser_chaine ( unite_src );                                       /* Formatage correct des chaines */
+       if ( !unite )
+        { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for unite." ); }
+       else
+        { retour &= DB_Write ( domain,                                                                         /* Requete SQL */
+                               "UPDATE mnemos_CI SET unite='%s' WHERE tech_id='%s' AND acronyme='%s'", unite, tech_id, acronyme );
+          g_free(unite);
+        }
+     }
+
     return(retour);
   }
 /******************************************************************************************************************************/
@@ -78,10 +119,17 @@
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "etat"     ) ) return;
     if ( !Json_has_member ( element, "valeur"   ) ) return;
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     DB_Write ( domain, "UPDATE mnemos_CI as m SET etat='%d', valeur='%d' "
                        "WHERE m.tech_id='%s' AND m.acronyme='%s';",
                        Json_get_bool ( element, "etat" ), Json_get_int ( element, "valeur" ),
-                       Json_get_string ( element, "tech_id" ), Json_get_string( element, "acronyme" ) );
+                       tech_id, acronyme );
   }
 /******************************************************************************************************************************/
 /* Mnemo_sauver_un_CI_by_array: Sauve un bistable en base de données                                                          */

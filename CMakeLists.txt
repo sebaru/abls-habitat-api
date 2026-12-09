@@ -53,11 +53,16 @@ pkg_check_modules(GLIB       REQUIRED glib-2.0)
 pkg_check_modules(OPENSSL    REQUIRED openssl)
 pkg_check_modules(GTHREAD    REQUIRED gthread-2.0)
 pkg_check_modules(JSON_GLIB  REQUIRED json-glib-1.0)
+pkg_check_modules(ABLS_LIBS  REQUIRED abls-libs)
 pkg_check_modules(LIBSOUP    REQUIRED libsoup-3.0)
 pkg_check_modules(LIBJWT     REQUIRED libjwt)
-pkg_check_modules(UUID       REQUIRED uuid)
 pkg_check_modules(MOSQUITTO  REQUIRED libmosquitto)
 pkg_check_modules(MEMCACHED  REQUIRED libmemcached)
+# memcached_pool_* est dans libmemcachedutil, absente du .pc de certaines distributions (Debian libmemcached 1.0.x)
+find_library(MEMCACHEDUTIL_LIBRARY memcachedutil)
+if(NOT MEMCACHEDUTIL_LIBRARY)
+  message(FATAL_ERROR "libmemcachedutil not found")
+endif()
 
 # mariadb
 find_program(MARIADB_CONFIG mariadb_config REQUIRED)
@@ -72,28 +77,31 @@ add_subdirectory(TraductionDLS)
 # Sources de l'exécutable principal
 add_executable(abls-habitat-api
   Http.c
-  Erreur.c
-  json.c
   database.c
+  memcache.c
   domains.c
   agent.c
+  facilities.c
+  server.c
+  camera.c
   icons.c
   status.c
   visuel.c
-  thread.c
   audit_log.c
   tableaux.c
   shelly.c
   mqtt.c
   users.c
-  uuid.c
   mnemos.c
   archive.c
-  imsgs.c
-  smsg.c
+  imsg.c
+  sms.c
+  ia.c
+  voice.c
   dls.c
   dls_package.c
   dls_params.c
+  dls_monitor.c
   message.c
   dictionnaire.c
   histo.c
@@ -119,6 +127,7 @@ add_executable(abls-habitat-api
   audio.c
   mapping.c
   synoptiques.c
+  syn_cameras.c
   syn_motifs.c
   ups.c
   teleinfoedf.c
@@ -129,9 +138,9 @@ target_include_directories(abls-habitat-api PRIVATE
   ${OPENSSL_INCLUDE_DIRS}
   ${GTHREAD_INCLUDE_DIRS}
   ${JSON_GLIB_INCLUDE_DIRS}
+  ${ABLS_LIBS_INCLUDE_DIRS}
   ${LIBSOUP_INCLUDE_DIRS}
   ${LIBJWT_INCLUDE_DIRS}
-  ${UUID_INCLUDE_DIRS}
   ${MOSQUITTO_INCLUDE_DIRS}
   ${MEMCACHED_INCLUDE_DIRS}
 )
@@ -147,11 +156,12 @@ target_link_libraries(abls-habitat-api PRIVATE
   ${OPENSSL_LIBRARIES}
   ${GTHREAD_LIBRARIES}
   ${JSON_GLIB_LIBRARIES}
+  ${ABLS_LIBS_LIBRARIES}
   ${LIBSOUP_LIBRARIES}
   ${LIBJWT_LIBRARIES}
-  ${UUID_LIBRARIES}
   ${MOSQUITTO_LIBRARIES}
   ${MEMCACHED_LIBRARIES}
+  ${MEMCACHEDUTIL_LIBRARY}
   ${MARIADB_LIBS_LIST}
 )
 
@@ -174,8 +184,23 @@ install(FILES
   DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}
 )
 
+execute_process(
+  COMMAND pkg-config --variable=systemdsystemunitdir systemd
+  OUTPUT_VARIABLE ABLS_SYSTEMD_UNIT_INSTALL_DIR
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET
+)
+
+if(NOT ABLS_SYSTEMD_UNIT_INSTALL_DIR)
+  set(ABLS_SYSTEMD_UNIT_INSTALL_DIR "${CMAKE_INSTALL_PREFIX}/lib/systemd/system")
+endif()
+
 install(FILES abls-habitat-api.service
-  DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system
+  DESTINATION ${ABLS_SYSTEMD_UNIT_INSTALL_DIR}
+)
+
+install(FILES packaging/systemd/whisper.container packaging/systemd/ollama.container
+  DESTINATION /etc/containers/systemd
 )
 
 # ldconfig post-install

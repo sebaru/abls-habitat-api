@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* TraductionDLS/actions.c          Gestions des actions du langage DLS                                                       */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                14.04.2025 05:15:04 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                14.04.2025 05:15:04 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * actions.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,7 +64,7 @@
        struct ACTION *action = New_action();
        gint taille = 256;
        action->alors = New_chaine( taille );
-       g_snprintf( action->alors, taille, "Dls_PID_reset ( vars, _%s_%s ); ", input->tech_id, input->acronyme );
+       g_snprintf( action->alors, taille, "Dls_PID_reset ( plugin, _%s_%s ); ", input->tech_id, input->acronyme );
        return(action);
      }
 
@@ -150,7 +150,7 @@
     struct ACTION *action = New_action();
     gint taille=1024;
     action->alors = New_chaine( taille );
-    g_snprintf( action->alors, taille, " Dls_PID ( vars, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s );",
+    g_snprintf( action->alors, taille, " Dls_PID ( plugin, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s, _%s_%s );",
                 input->tech_id, input->acronyme,
                 consigne->tech_id, consigne->acronyme,
                 kp->tech_id, kp->acronyme,
@@ -186,6 +186,43 @@
     g_free(action);
   }
 /******************************************************************************************************************************/
+/* Check_libelle_dynamique: Controle la presence des bits internes dynamique dans un libelle                                  */
+/* Entrees: le scanner, l'alias source, le libelle a verifier                                                                 */
+/* Sortie: TRUE si le libelle est valide, FALSE sinon                                                                         */
+/******************************************************************************************************************************/
+ static gboolean Check_libelle_dynamique ( void *scan_instance, struct DLS_TRAD *Dls_scanner,
+                                           struct ALIAS *alias, const gchar *libelle )
+  { if (!libelle) return(TRUE);
+
+    const gchar *curseur = libelle;
+    for ( ; (curseur = g_utf8_strchr ( curseur, -1, '$' )); curseur++ )
+     { gchar tech_id[33], acronyme[65];
+       memset ( tech_id,  0, sizeof(tech_id)  );
+       memset ( acronyme, 0, sizeof(acronyme) );
+       if ( sscanf ( curseur, "$%32[^:]:%64[a-zA-Z0-9_]", tech_id, acronyme ) != 2 ) continue;
+
+       if (Dls_scanner->dry_run && !strcmp ( tech_id, Json_get_string ( Dls_scanner->PluginNode, "tech_id" ) ))
+        { GSList *aliases = Dls_scanner->Alias;
+          while (aliases)
+           { struct ALIAS *candidate = aliases->data;
+             if (!strcmp ( candidate->tech_id, tech_id ) && !strcmp ( candidate->acronyme, acronyme )) break;
+             aliases = g_slist_next ( aliases );
+           }
+          if (aliases) continue;
+        }
+
+       JsonNode *result = Rechercher_DICO ( Dls_scanner->domain, tech_id, acronyme );
+       if (result && Json_has_member ( result, "classe" ))
+        { Json_unref ( result ); continue; }
+       if (result) Json_unref ( result );
+       Emettre_erreur_new ( scan_instance,
+                            "'%s:%s': le bit interne '%s:%s' n'existe pas dans le dictionnaire",
+                            alias->tech_id, alias->acronyme, tech_id, acronyme );
+       return(FALSE);
+     }
+    return(TRUE);
+  }
+/******************************************************************************************************************************/
 /* New_action_msg: Prepare une struct action avec une commande de type MSG                                                    */
 /* Entrées: L'alias decouvert                                                                                                 */
 /* Sortie: la structure action                                                                                                */
@@ -207,15 +244,19 @@
        return(NULL);
      }
 
+    gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
+    if (!Check_libelle_dynamique ( scan_instance, Dls_scanner, alias, libelle ))
+     { return(NULL); }
+
     action = New_action();
     gint taille_alors = 256;
     action->alors = g_try_malloc0 ( taille_alors );
 
     gint debug = Get_option_entier ( alias->options, T_DEBUG,  0 );
     if (debug)
-     { g_snprintf( complement, sizeof(complement), "   if (vars->debug) Dls_data_MESSAGE_set ( vars, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
+     { g_snprintf( complement, sizeof(complement), "   if (plugin->is_monitored) Dls_data_MESSAGE_set ( plugin, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
     else
-     { g_snprintf( complement, sizeof(complement), "   Dls_data_MESSAGE_set ( vars, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
+     { g_snprintf( complement, sizeof(complement), "   Dls_data_MESSAGE_set ( plugin, _%s_%s );\n",  alias->tech_id, alias->acronyme ); }
     g_strlcat ( action->alors, complement, taille_alors );
 
     return(action);
@@ -239,8 +280,8 @@
     gint taille = 128;
     action->alors = New_chaine( taille );
     if ( (!barre) )
-         { g_snprintf( action->alors, taille, "   Dls_data_DO_set ( vars, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme ); }
-    else { g_snprintf( action->alors, taille, "   Dls_data_DO_set ( vars, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme ); }
+         { g_snprintf( action->alors, taille, "   Dls_data_DO_set ( plugin, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme ); }
+    else { g_snprintf( action->alors, taille, "   Dls_data_DO_set ( plugin, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme ); }
     return(action);
   }
 /******************************************************************************************************************************/
@@ -273,19 +314,19 @@
               target_alias != alias )
            { taille_alors += 256;
              action->alors = g_try_realloc ( action->alors, taille_alors );
-             g_snprintf( complement, sizeof(complement), "   Dls_data_MONO_set ( vars, _%s_%s, FALSE );\n",
+             g_snprintf( complement, sizeof(complement), "   Dls_data_MONO_set ( plugin, _%s_%s, FALSE );\n",
                          target_alias->tech_id, target_alias->acronyme );
              g_strlcat ( action->alors, complement, taille_alors );
            }
           liste = g_slist_next(liste);
         }
      }
-    g_snprintf( complement, sizeof(complement), "   Dls_data_MONO_set ( vars, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme );
+    g_snprintf( complement, sizeof(complement), "   Dls_data_MONO_set ( plugin, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme );
     g_strlcat ( action->alors, complement, taille_alors );
 
     gint taille_sinon = 256;
     action->sinon = New_chaine( taille_sinon );
-    g_snprintf( action->sinon, taille_sinon, "   Dls_data_MONO_set ( vars, _%s_%s, FALSE);\n", alias->tech_id, alias->acronyme );
+    g_snprintf( action->sinon, taille_sinon, "   Dls_data_MONO_set ( plugin, _%s_%s, FALSE);\n", alias->tech_id, alias->acronyme );
     return(action);
   }
 /******************************************************************************************************************************/
@@ -300,7 +341,7 @@
     gint taille_alors = 256;
     action->alors = g_try_malloc0 ( taille_alors );
 
-    g_snprintf( action->alors, taille_alors, "   if(prev_state!=1) Dls_data_DI_set_pulse ( vars, _%s_%s );\n", alias->tech_id, alias->acronyme );
+    g_snprintf( action->alors, taille_alors, "   if(prev_state!=1) Dls_data_DI_set_pulse ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
     return(action);
   }
 /******************************************************************************************************************************/
@@ -325,13 +366,13 @@
     action = New_action();
     if (!reset)
      { action->alors = New_chaine( taille );
-       g_snprintf( action->alors, taille, "   Dls_data_CH_set ( vars, _%s_%s, TRUE  );\n", alias->tech_id, alias->acronyme );
+       g_snprintf( action->alors, taille, "   Dls_data_CH_set ( plugin, _%s_%s, TRUE  );\n", alias->tech_id, alias->acronyme );
        action->sinon = New_chaine( taille );
-       g_snprintf( action->sinon, taille, "   Dls_data_CH_set ( vars, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme );
+       g_snprintf( action->sinon, taille, "   Dls_data_CH_set ( plugin, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme );
      }
     else
      { action->alors = New_chaine( taille );
-       g_snprintf( action->alors, taille, "   Dls_data_CH_reset ( vars, _%s_%s );\n", alias->tech_id, alias->acronyme );
+       g_snprintf( action->alors, taille, "   Dls_data_CH_reset ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
      }
 
     return(action);
@@ -358,13 +399,13 @@
     action = New_action();
     if (!reset)
      { action->alors = New_chaine( taille );
-       g_snprintf( action->alors, taille, "   Dls_data_CI_set ( vars, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme );
+       g_snprintf( action->alors, taille, "   Dls_data_CI_set ( plugin, _%s_%s, TRUE );\n", alias->tech_id, alias->acronyme );
        action->sinon = New_chaine( taille );
-       g_snprintf( action->sinon, taille, "   Dls_data_CI_set ( vars, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme);
+       g_snprintf( action->sinon, taille, "   Dls_data_CI_set ( plugin, _%s_%s, FALSE );\n", alias->tech_id, alias->acronyme);
      }
     else
      { action->alors = New_chaine( taille );
-       g_snprintf( action->alors, taille, "   Dls_data_CI_reset ( vars, _%s_%s );\n", alias->tech_id, alias->acronyme );
+       g_snprintf( action->alors, taille, "   Dls_data_CI_reset ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
      }
     return(action);
   }
@@ -383,26 +424,26 @@
                                alias_consigne->tech_id, alias_consigne->acronyme, alias->acronyme );
           return(NULL);
         }
-
-       gint taille = 512;
-       action = New_action();
-       action->alors = New_chaine( taille );
-
-       g_snprintf( action->alors, taille,
-                   "   if (prev_state!=1) Dls_data_WATCHDOG_set ( vars, _%s_%s, Dls_data_REGISTRE_get ( _%s_%s ) );\n",
-                   alias->tech_id, alias->acronyme,
-                   alias_consigne->tech_id, alias_consigne->acronyme
-                 );
-       return(action);
      }
-
-    gint consigne = Get_option_entier ( all_options, T_CONSIGNE, 600 );
     gint taille = 256;
     action = New_action();
     action->alors = New_chaine( taille );
-
-    g_snprintf( action->alors, taille, "   if (prev_state!=1) Dls_data_WATCHDOG_set ( vars, _%s_%s, %d );\n",
+    action->sinon = New_chaine( taille );
+    g_snprintf( action->sinon, taille,
+                "   Dls_data_WATCHDOG_set ( plugin, _%s_%s, FALSE, 0 );\n",
+                alias->tech_id, alias->acronyme );
+    if (alias_consigne)
+     { g_snprintf( action->alors, taille,
+                   "   Dls_data_WATCHDOG_set ( plugin, _%s_%s, TRUE, Dls_data_REGISTRE_get ( _%s_%s ) );\n",
+                   alias->tech_id, alias->acronyme,
+                   alias_consigne->tech_id, alias_consigne->acronyme
+                 );
+     }
+    else
+     { gint consigne = Get_option_entier ( all_options, T_CONSIGNE, 600 );
+       g_snprintf( action->alors, taille, "   Dls_data_WATCHDOG_set ( plugin, _%s_%s, TRUE, %d );\n",
                 alias->tech_id, alias->acronyme, consigne );
+     }
     return(action);
   }
 /******************************************************************************************************************************/
@@ -418,7 +459,7 @@
     action->is_float = TRUE;
     action->alors = New_chaine( taille );
 
-    g_snprintf( action->alors, taille, "   Dls_data_REGISTRE_set ( vars, _%s_%s, local_result );\n",
+    g_snprintf( action->alors, taille, "   Dls_data_REGISTRE_set ( plugin, _%s_%s, local_result );\n",
                 alias->tech_id, alias->acronyme );
     return(action);
   }
@@ -442,7 +483,7 @@
     action->is_float = TRUE;
     action->alors = New_chaine( taille );
 
-    g_snprintf( action->alors, taille, "   Dls_data_AO_set ( vars, _%s_%s, local_result );\n",
+    g_snprintf( action->alors, taille, "   Dls_data_AO_set ( plugin, _%s_%s, local_result );\n",
                 alias->tech_id, alias->acronyme );
     return(action);
   }
@@ -477,7 +518,7 @@
         { Emettre_erreur_new ( scan_instance, "'%s:%s': mode '%s' is not known for forme '%s'", alias->tech_id, alias->acronyme, mode, forme ); }
        else
         { g_snprintf( chaine, sizeof(chaine),
-                      "  Dls_data_VISUEL_set_mode ( vars, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, mode );
+                      "  Dls_data_VISUEL_set_mode ( plugin, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, mode );
           g_strlcat ( action->alors, chaine, taille );
         }
      }
@@ -485,21 +526,21 @@
     gchar *color = Get_option_chaine ( local_options, T_COLOR, NULL );
     if (color)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_color ( vars, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, color );
+                   "  Dls_data_VISUEL_set_color ( plugin, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, color );
        g_strlcat ( action->alors, chaine, taille );
      }
 
     gchar *libelle = Get_option_chaine ( local_options, T_LIBELLE, NULL );
-    if (libelle)
+    if (libelle && Check_libelle_dynamique ( scan_instance, Dls_scanner, alias, libelle ))
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_libelle ( vars, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, libelle );
+                   "  Dls_data_VISUEL_set_libelle ( plugin, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, libelle );
        g_strlcat ( action->alors, chaine, taille );
      }
 
     gchar *badge = Get_option_chaine ( local_options, T_BADGE, NULL );
     if (badge)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_badge ( vars, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, badge );
+                   "  Dls_data_VISUEL_set_badge ( plugin, _%s_%s, \"%s\" );\n", alias->tech_id, alias->acronyme, badge );
        g_strlcat ( action->alors, chaine, taille );
      }
 
@@ -510,43 +551,43 @@
 
     if (!input)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set( vars, _%s_%s, 0.0, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set( plugin, _%s_%s, 0.0, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_ANALOG_INPUT)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_AI( vars, _%s_%s, _%s_%s, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_AI( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_CPT_IMP)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_CI( vars, _%s_%s, _%s_%s, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_CI( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_CPT_H)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_CH( vars, _%s_%s, _%s_%s, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_CH( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_REGISTRE)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_REGISTRE( vars, _%s_%s, _%s_%s, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_REGISTRE( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_WATCHDOG)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_WATCHDOG( vars, _%s_%s, _%s_%s, %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_WATCHDOG( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
     else if (input->classe == T_TEMPO)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_TEMPO( vars, _%s_%s, _%s_%s,  %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_TEMPO( plugin, _%s_%s, _%s_%s,  %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }
@@ -570,7 +611,7 @@
     result = New_action();
     taille = 256+strlen(commande);
     result->alors = New_chaine( taille );
-    g_snprintf( result->alors, taille, "  Dls_data_set_bus ( vars, \"%s\", \"%s\" );\n", target_tech_id, commande );
+    g_snprintf( result->alors, taille, "  Dls_data_set_bus ( plugin, \"%s\", \"%s\" );\n", target_tech_id, commande );
     return(result);
   }
 /******************************************************************************************************************************/
@@ -592,12 +633,12 @@
     taille = 256;
     action->alors = New_chaine( taille );
     g_snprintf( action->alors, taille,
-                "   Dls_data_TEMPO_set ( vars, _%s_%s, 1, %d, %d, %d, %d, %d );\n",
+                "   Dls_data_TEMPO_set ( plugin, _%s_%s, 1, %d, %d, %d, %d, %d );\n",
                 alias->tech_id, alias->acronyme,
                 daa, dma, dMa, dad, random );
     action->sinon = New_chaine( taille );
     g_snprintf( action->sinon, taille,
-                "   Dls_data_TEMPO_set ( vars, _%s_%s, 0, %d, %d, %d, %d, %d );\n",
+                "   Dls_data_TEMPO_set ( plugin, _%s_%s, 0, %d, %d, %d, %d, %d );\n",
                 alias->tech_id, alias->acronyme,
                 daa, dma, dMa, dad, random );
     return(action);
@@ -630,7 +671,7 @@
               target_alias != alias )
            { taille_alors += 256;
              action->alors = g_try_realloc ( action->alors, taille_alors );
-             g_snprintf( complement, sizeof(complement), "   Dls_data_BI_set ( vars, _%s_%s, FALSE );\n",
+             g_snprintf( complement, sizeof(complement), "   Dls_data_BI_set ( plugin, _%s_%s, FALSE );\n",
                          target_alias->tech_id, target_alias->acronyme );
              g_strlcat ( action->alors, complement, taille_alors );
            }
@@ -639,7 +680,7 @@
      }
 
     g_snprintf( complement, sizeof(complement),
-                "   Dls_data_BI_set ( vars, _%s_%s, %s );\n",
+                "   Dls_data_BI_set ( plugin, _%s_%s, %s );\n",
                 alias->tech_id, alias->acronyme, (barre ? "FALSE" : "TRUE") );
     g_strlcat ( action->alors, complement, taille_alors );
 

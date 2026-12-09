@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* tableaux.c                      Gestion des tableaux dans l'API HTTP WebService                                            */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                27.06.2023 20:32:07 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                27.06.2023 20:32:07 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * tableaux.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -60,17 +60,27 @@
                                       "SET titre='%s', syn_id='%d', mode='%d', periode='%s', period_lock='%d' "
                                       "WHERE tableau_id='%d' AND access_level<='%d'",
                                       titre, syn_id, mode, periode, period_lock, tableau_id, user_access_level );
-          if (retour) Audit_log ( domain, token, "TABLEAU", "Tableau id=%d updated (titre='%s')", tableau_id, Json_get_string ( request, "titre" ) );
+          if (retour)
+           { Audit_log ( domain, token, "TABLEAU", "Tableau id=%d updated (titre='%s')", tableau_id, Json_get_string ( request, "titre" ) );
+             Info ( __func__, "tableau", domain->uuid, LOG_NOTICE, "Tableau id=%d updated (titre='%s')", tableau_id, Json_get_string ( request, "titre" ) );
+           }
         }
        else
         { retour = DB_Write ( domain, "INSERT INTO tableau SET titre='%s', syn_id='%d', "
                                       "mode='%d', periode='%s', period_lock='%d'",
                                       titre, syn_id, mode,periode, period_lock );
-          if (retour) Audit_log ( domain, token, "TABLEAU", "Tableau '%s' created", Json_get_string ( request, "titre" ) );
+          if (retour)
+           { Audit_log ( domain, token, "TABLEAU", "Tableau '%s' created", Json_get_string ( request, "titre" ) );
+             Info ( __func__, "tableau", domain->uuid, LOG_NOTICE, "Tableau '%s' created", Json_get_string ( request, "titre" ) ); 
+           }
         }
        if (!retour) Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL );
-               else Http_Send_json_response ( msg, SOUP_STATUS_OK, "Tableau Set", NULL );
-     } else Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL );
+               else { DB_Cache_invalidate ( domain );
+                      Http_Send_json_response ( msg, SOUP_STATUS_OK, "Tableau Set", NULL );
+                    }
+     } else { Info ( __func__, "tableau", domain->uuid, LOG_ERR, "Memory error normalizing tableau fields" );
+              Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL );
+            }
     g_free(titre);
     g_free(periode);
   }
@@ -95,6 +105,8 @@
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "TABLEAU", "Tableau id=%d deleted", tableau_id );
+    Info ( __func__, "tableau", domain->uuid, LOG_NOTICE, "Tableau id=%d deleted", tableau_id );
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Tableau deleted", NULL );
   }
 /******************************************************************************************************************************/
@@ -112,7 +124,7 @@
     if (!RootNode) return;
 
     gboolean retour = DB_Read ( domain, RootNode, "tableaux",
-                                "SELECT t.*,syn.page FROM tableau AS t INNER JOIN syns AS syn USING(`syn_id`) ",
+                                "SELECT t.*,syn.page FROM tableau AS t INNER JOIN syns AS syn USING(`syn_id`) "
                                 "WHERE syn.access_level<='%d' ORDER BY t.titre", user_access_level );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
@@ -166,12 +178,13 @@
 
     gboolean retour = DB_Write ( domain,
                                  "DELETE tableau_map FROM tableau_map "
-                                 "INNER JOIN tableau AS t USING(`tableau_id`) "
-                                 "INNER JOIN syns AS syn USING(`syn_id`) "
-                                 "WHERE syn.access_level<='%d' AND tableau_map_id='%d'",
+                                 "INNER JOIN tableau USING(`tableau_id`) "
+                                 "INNER JOIN syns USING(`syn_id`) "
+                                 "WHERE access_level<='%d' AND tableau_map_id='%d'",
                                  user_access_level, tableau_map_id );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Tableau deleted", NULL );
   }
 /******************************************************************************************************************************/
@@ -187,14 +200,16 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_map_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))       return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "color" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "methode" ))        return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "multi" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "offset" ))         return;
 
-    gchar *tech_id      = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme     = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+
+    gchar *acronyme     = Json_get_string ( request, "acronyme" );
     gchar *color        = Normaliser_chaine ( Json_get_string ( request, "color" ) );
     gint tableau_map_id = Json_get_int ( request, "tableau_map_id" );
     gdouble multi       = Json_get_double ( request, "multi" );
@@ -210,10 +225,16 @@
                                          "methode='%s' "
                                          "WHERE tableau_map_id='%d' AND access_level<='%d'",
                                          tech_id, acronyme, color, multi, offset, methode, tableau_map_id, user_access_level );
-    g_free(tech_id);
-    g_free(acronyme);
     g_free(color);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
+    Audit_log ( domain, token, "TABLEAU", "Tableau mapping updated: tech_id=%s, acronyme=%s, method=%s", 
+                Json_get_string( request, "tech_id" ), 
+                Json_get_string( request, "acronyme" ), 
+                methode
+              );
+              
+    Info ( __func__, "tableau", domain->uuid, LOG_NOTICE, "TableauMap tableau_map_id=%d updated", tableau_map_id );
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "TableauMap Set", NULL );
   }
 /******************************************************************************************************************************/
@@ -229,15 +250,18 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" ))   return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     gint tableau_id = Json_get_int ( request, "tableau_id" );
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
     gboolean retour = DB_Write ( domain, "INSERT INTO tableau_map SET tableau_id='%d', tech_id='%s', acronyme='%s'", tableau_id, tech_id, acronyme );
-    g_free(tech_id);
-    g_free(acronyme);
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
+    Audit_log ( domain, token, "TABLEAU", "Tableau mapping added: tableau_id=%d, tech_id=%s, acronyme=%s", tableau_id, 
+                Json_get_string( request, "tech_id" ), Json_get_string( request, "acronyme" ) );
+    Info ( __func__, "tableau", domain->uuid, LOG_NOTICE, "TableauMap '%s:%s' added to tableau_id=%d", Json_get_string( request, "tech_id" ), Json_get_string( request, "acronyme" ), tableau_id );
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "TableauMap Add", NULL );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

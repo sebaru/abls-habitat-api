@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* TraductionDLS/conditions.c          Grdtion des conditions du langage DLS                                                  */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                14.04.2025 05:27:40 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                14.04.2025 05:27:40 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * conditions.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by

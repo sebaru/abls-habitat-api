@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* TraductionDLS/Interp.c          Interpretation du langage DLS                                                              */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                      dim 05 avr 2009 12:47:37 CEST */
+/* Projet Abls-Habitat                   Gestion d'habitat                                      dim 05 avr 2009 12:47:37 CEST */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * Interp.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,17 +64,17 @@
     gint taille = strlen(chaine);
     if ( Dls_scanner->buffer_used + taille >= Dls_scanner->buffer_size )
      { gint new_taille = Dls_scanner->buffer_used + taille + 1;
-       Info_new( __func__, LOG_DEBUG, Dls_scanner->domain, "Buffer too small, trying to expand it to %d)", new_taille );
+       Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_DEBUG, "Buffer too small, trying to expand it to %d)", new_taille );
        gchar *new_Buffer = g_try_realloc( Dls_scanner->Buffer, new_taille );
        if (!new_Buffer)
-        { Info_new( __func__, LOG_ERR, Dls_scanner->domain, "Fail to expand buffer. skipping" );
+        { Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_ERR, "Fail to expand buffer. skipping" );
           return;
         }
        Dls_scanner->Buffer      = new_Buffer;
        Dls_scanner->buffer_size = new_taille;
-       Info_new( __func__, LOG_DEBUG, Dls_scanner->domain, "Buffer expanded to %d bytes", Dls_scanner->buffer_size );
+       Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_DEBUG, "Buffer expanded to %d bytes", Dls_scanner->buffer_size );
      }
-    Info_new( __func__, LOG_DEBUG, Dls_scanner->domain,
+    Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_DEBUG,
               "Ligne %d : %s", DlsScanner_get_lineno(scan_instance), chaine );
     memcpy ( Dls_scanner->Buffer + Dls_scanner->buffer_used, chaine, taille+1 );                 /* Recopie du bout de buffer */
     Dls_scanner->buffer_used += taille;
@@ -89,24 +89,24 @@
     if (!forme) return(FALSE);
     if (!mode)  return(FALSE);
 
-    JsonNode *RootNode = Json_node_create();
+    JsonNode *RootNode = Json_create();
     if ( !RootNode ) return(FALSE);
-    Json_node_add_string ( RootNode, "forme", forme );
-    Json_node_add_string ( RootNode, "mode",  mode );
+    Json_add_string ( RootNode, "forme", forme );
+    Json_add_string ( RootNode, "mode",  mode );
 
     gboolean retour   = FALSE;
     gchar *mode_safe  = Normaliser_chaine ( mode );
     gchar *forme_safe = Normaliser_chaine ( forme );
 
     if (mode_safe && forme_safe)                            /* Chargement des parametres en base de données pour vérification */
-     { DB_Read_with_cache ( DOMAIN_tree_get("master"), 600, RootNode, NULL,
+     { DB_Read_with_cache ( DOMAIN_tree_get("master"), DB_CACHE_TTL_STATIC, RootNode, NULL,
                             "SELECT icon_id, controle FROM icons WHERE forme='%s'", forme_safe );
        if ( Json_has_member ( RootNode, "icon_id" ) )
         { gchar *controle = Json_get_string ( RootNode, "controle" );
           if ( strcmp ( controle, "by_mode" ) && strcmp ( controle, "by_mode_color" ) )
            { retour = TRUE; }                                                        /* Si pas de controle par mode, alors OK */
           else
-           { DB_Read_with_cache ( DOMAIN_tree_get("master"), 600, RootNode, NULL,
+           { DB_Read_with_cache ( DOMAIN_tree_get("master"), DB_CACHE_TTL_STATIC, RootNode, NULL,
                                   "SELECT icon_mode_id FROM icons_modes "
                                   "WHERE forme='%s' AND mode='%s'", forme_safe, mode_safe );
              if ( Json_has_member ( RootNode, "icon_mode_id" ) )
@@ -117,7 +117,7 @@
 
     if (mode_safe)  g_free(mode_safe);
     if (forme_safe) g_free(forme_safe);
-    Json_node_add_bool ( RootNode, "result", retour );
+    Json_add_bool ( RootNode, "result", retour );
     return(retour);
   }
 /******************************************************************************************************************************/
@@ -154,7 +154,7 @@
     if (!Dls_scanner->Error) return;
     g_strlcat ( Dls_scanner->Error, log, new_taille );
 
-    Info_new( __func__, LOG_ERR, Dls_scanner->domain, "'%s': %s", Json_get_string ( Dls_scanner->PluginNode, "tech_id" ), log );
+    Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_ERR, "'%s': %s", Json_get_string ( Dls_scanner->PluginNode, "tech_id" ), log );
     Dls_scanner->nbr_erreur++;
   }
 /******************************************************************************************************************************/
@@ -233,7 +233,7 @@
     alias->options  = options;
     alias->used     = 0;
     Dls_scanner->Alias = g_slist_append( Dls_scanner->Alias, alias );
-    Info_new( __func__, LOG_DEBUG, NULL, "'%s:%s'", alias->tech_id, alias->acronyme );
+    Info ( __func__, "dls", "master", LOG_DEBUG, "'%s:%s'", alias->tech_id, alias->acronyme );
 
     gchar *libelle = Get_option_chaine( alias->options, T_LIBELLE, "no libelle" );
     switch(alias->classe)
@@ -244,13 +244,15 @@
         }
        case T_BISTABLE:
         { gint groupe = Get_option_entier ( alias->options, T_GROUPE, 0 );
-          if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_BI ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle, groupe );
+          if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_BI ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle, groupe ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_BI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_MONOSTABLE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_MONO ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_MONO ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_MONO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -259,8 +261,9 @@
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
              gchar *map_sms = Get_option_chaine ( alias->options, T_MAP_SMS, NULL );
-             if (map_sms) Json_node_add_bool ( Dls_scanner->PluginNode, "need_remap" , TRUE);
-             Mnemo_auto_create_DI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms );
+             if (map_sms) Json_add_bool ( Dls_scanner->PluginNode, "need_remap" , TRUE);
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_DI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_DI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -269,7 +272,8 @@
        case T_DIGITAL_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_DO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_DO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_DO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -278,7 +282,8 @@
        case T_ANALOG_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_AO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_AO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
@@ -287,33 +292,38 @@
        case T_ANALOG_INPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
            { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             Mnemo_auto_create_AI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+             if (!Dls_scanner->dry_run)
+              { Mnemo_auto_create_AI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_TEMPO:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_TEMPO ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_TEMPO ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_TEMPO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_HORLOGE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_HORLOGE_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_HORLOGE_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_HORLOGE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_REGISTRE:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_REGISTRE ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
-                                                                                    Get_option_chaine( alias->options, T_UNITE, "unit" ) );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_REGISTRE ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
+                                          Get_option_chaine( alias->options, T_UNITE, "unit" ) ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_REGISTRE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_WATCHDOG:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_WATCHDOG_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_WATCHDOG_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_WATCHDOG *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -340,9 +350,9 @@
           gchar *forme_safe = Normaliser_chaine ( forme );
           if (!forme_safe) { Emettre_erreur_new ( scan_instance, "'%s:%s': memory error", alias->tech_id, alias->acronyme ); break; }
 
-          JsonNode *RootNode = Json_node_create();
+          JsonNode *RootNode = Json_create();
           if ( RootNode &&                                  /* Chargement des parametres en base de données pour vérification */
-               DB_Read_with_cache ( DOMAIN_tree_get("master"), 600, RootNode, NULL,
+               DB_Read_with_cache ( DOMAIN_tree_get("master"), DB_CACHE_TTL_STATIC, RootNode, NULL,
                                     "SELECT icon_id, default_mode, default_color FROM icons WHERE forme='%s'", forme_safe ) &&
                Json_has_member ( RootNode, "icon_id" ) )
            { gchar *couleur = Get_option_chaine( alias->options, T_COLOR, NULL );
@@ -366,11 +376,13 @@
                 gdouble seuil_nth  = Get_option_double ( alias->options, T_SEUIL_NTH, 100 );
                 gint    nb_decimal = Get_option_entier ( alias->options, T_DECIMAL,   2   );
                 gint    rw         = Get_option_entier ( alias->options, T_RW,        0   );
-                Mnemo_auto_create_VISUEL ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->acronyme, libelle, forme, mode, couleur,
-                                           min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,
-                                           (input ? input->tech_id : ""), (input ? input->acronyme : ""), rw
-                                         );
-                Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->tech_id, alias->acronyme, Dls_scanner->visuel_place++ );
+                if (!Dls_scanner->dry_run)
+                 { Mnemo_auto_create_VISUEL ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->acronyme, libelle, forme, mode, couleur,
+                                              min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,
+                                              (input ? input->tech_id : ""), (input ? input->acronyme : ""), rw
+                                            );
+                   Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->tech_id, alias->acronyme, Dls_scanner->visuel_place++ );
+                 }
               }
              else
               { Emettre_erreur_new ( scan_instance, "'%s:%s': mode '%s' is not known for forme '%s'", alias->tech_id, alias->acronyme, mode, forme ); }
@@ -378,7 +390,7 @@
           else
            { Emettre_erreur_new ( scan_instance, "'%s:%s': forme '%s' is not known", alias->tech_id, alias->acronyme, forme ); }
 
-          if (RootNode) json_node_unref ( RootNode );
+          if (RootNode) Json_unref ( RootNode );
           g_free(forme_safe);
 
 /*----------------------------------------------- Bits secondaires des visuels -----------------------------------------------*/
@@ -397,14 +409,16 @@
           break;
         }
        case T_CPT_IMP:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_CI ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
-                                                                              Get_option_chaine ( alias->options, T_UNITE, "fois" ) );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_CI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle,
+                                             Get_option_chaine ( alias->options, T_UNITE, "fois" ) ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_CI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
        case T_CPT_H:
-        { if (!strcmp(alias->tech_id, plugin_tech_id)) Mnemo_auto_create_CH ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle );
+        { if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
+           { Mnemo_auto_create_CH ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_CH *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -430,8 +444,9 @@
           gint freeze = Get_option_entier ( alias->options, T_FREEZE, 0 );
           if (!freeze && g_utf8_strchr( libelle, -1, '$') && notif_sms) freeze = 864000; /* Freeze=1j par défaut si notif sms */
           gchar *audio_zone = Get_option_chaine ( alias->options, T_AUDIO_ZONE, "" );
-          Mnemo_auto_create_MSG ( Dls_scanner->domain, TRUE, alias->tech_id, alias->acronyme, libelle,
-                                  type, groupe, notif_sms, notif_chat, freeze, audio_zone );
+          if (!Dls_scanner->dry_run)
+           { Mnemo_auto_create_MSG ( Dls_scanner->domain, TRUE, alias->tech_id, alias->acronyme, libelle,
+                                     type, groupe, notif_sms, notif_chat, freeze, audio_zone ); }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_MESSAGE *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
@@ -454,7 +469,7 @@
 
     JsonNode *result = Rechercher_DICO ( Dls_scanner->domain, tech_id, acronyme );
     if (!result)
-     { Info_new( __func__, LOG_ERR, Dls_scanner->domain, "'%s:%s' not found in DICO", tech_id, acronyme );
+     { Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_ERR, "'%s:%s' not found in DICO", tech_id, acronyme );
        Emettre_erreur_new ( scan_instance, "'%s:%s': not found in DICO", tech_id, acronyme );
        return;
      }
@@ -469,9 +484,10 @@
        goto end;
      }
 
-     Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, tech_id, acronyme, Dls_scanner->visuel_place++ );
+     if (!Dls_scanner->dry_run)
+      { Synoptique_auto_create_MOTIF ( Dls_scanner->domain, Dls_scanner->PluginNode, tech_id, acronyme, Dls_scanner->visuel_place++ ); }
 end:
-    json_node_unref ( result );
+    Json_unref ( result );
   }
 /******************************************************************************************************************************/
 /* New_parametre: Créé un parametre pour le DLS en cours de compilation                                                       */
@@ -486,15 +502,17 @@ end:
     gchar *defaut       = Get_option_chaine( options, T_DEFAUT, NULL );
     if (!defaut)
      { gint defaut_int = Get_option_entier( options, T_DEFAUT, 0 );
-       DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%d' "
-                                       "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
-                                        plugin_tech_id, acronyme, libelle_safe, defaut_int );
+       if (!Dls_scanner->dry_run)
+        { DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%d' "
+                                         "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
+                                          plugin_tech_id, acronyme, libelle_safe, defaut_int ); }
      }
     else
      { gchar *defaut_safe = Normaliser_chaine ( defaut );                                    /* Formatage correct des chaines */
-       DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%s' "
-                                       "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
-                                        plugin_tech_id, acronyme, libelle_safe, defaut_safe );
+       if (!Dls_scanner->dry_run)
+        { DB_Write ( Dls_scanner->domain, "INSERT INTO dls_params SET tech_id='%s', acronyme='%s', libelle='%s', valeur='%s' "
+                                         "ON DUPLICATE KEY UPDATE libelle = VALUE(libelle)",
+                                          plugin_tech_id, acronyme, libelle_safe, defaut_safe ); }
        g_free(defaut_safe);
      }
     g_free(libelle_safe);
@@ -513,7 +531,7 @@ end:
 
     JsonNode *result = Rechercher_DICO ( Dls_scanner->domain, tech_id, acronyme );
     if (!result)
-     { Info_new( __func__, LOG_ERR, Dls_scanner->domain, "'%s:%s'. Error when searching in DICO", tech_id, acronyme );
+     { Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_ERR, "'%s:%s'. Error when searching in DICO", tech_id, acronyme );
        return(NULL);
      }
 
@@ -549,11 +567,11 @@ end:
 end:
     if (alias)                                                                 /* Si trouvé, on considère que le bit est used */
      { alias->used = 1;
-       Info_new( __func__, LOG_DEBUG, Dls_scanner->domain, "'%s:%s' found, classe '%s'",
+       Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_DEBUG, "'%s:%s' found, classe '%s'",
                  alias->tech_id, alias->acronyme, Json_get_string ( result, "classe" ) );
      }
-    else { Info_new( __func__, LOG_ERR, Dls_scanner->domain, "'%s:%s' new_alias not found", tech_id, acronyme ); }
-    json_node_unref ( result );
+    else { Info ( __func__, "dls", ((Dls_scanner->domain) ? (Dls_scanner->domain)->uuid : "master"), LOG_ERR, "'%s:%s' new_alias not found", tech_id, acronyme ); }
+    Json_unref ( result );
     return(alias);
   }
 /******************************************************************************************************************************/
@@ -619,12 +637,12 @@ end:
  static struct DLS_TRAD *New_scanner ( struct DOMAIN *domain, JsonNode *PluginNode )
   { gchar *tech_id = Json_get_string ( PluginNode, "tech_id" );
 
-    Json_node_add_bool ( PluginNode, "compil_status", FALSE );
-    Json_node_add_int  ( PluginNode, "compil_time", 0 );
+    Json_add_bool ( PluginNode, "compil_status", FALSE );
+    Json_add_int  ( PluginNode, "compil_time", 0 );
     struct DLS_TRAD *scanner = g_try_malloc0 ( sizeof ( struct DLS_TRAD ) );
     if (!scanner)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': DLS_TRAD memory error", tech_id );
-       Json_node_add_string ( PluginNode, "errorlog", "Memory Scanner Error" );
+     { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': DLS_TRAD memory error", tech_id );
+       Json_add_string ( PluginNode, "errorlog", "Memory Scanner Error" );
        return(NULL);
      }
     scanner->PluginNode   = PluginNode;
@@ -635,8 +653,8 @@ end:
     scanner->buffer_size = 1024;
     scanner->Buffer = g_try_malloc0( scanner->buffer_size+1 );                           /* Initialisation du buffer resultat */
     if (!scanner->Buffer)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': Not enought memory for buffer", tech_id );
-       Json_node_add_string ( PluginNode, "errorlog", "Memory error for buffer" );
+     { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Not enought memory for buffer", tech_id );
+       Json_add_string ( PluginNode, "errorlog", "Memory error for buffer" );
        End_scanner ( domain, scanner );
        return(NULL);
      }
@@ -644,14 +662,13 @@ end:
 
     scanner->Error = g_try_malloc0( 1 );                                                 /* Initialisation du buffer resultat */
     if (!scanner->Error)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': Not enought memory for ErrorBuffer", tech_id );
-       Json_node_add_string ( PluginNode, "compil_error", "Memory error for ErrorBuffer" );
+     { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Not enought memory for ErrorBuffer", tech_id );
+       Json_add_string ( PluginNode, "compil_error", "Memory error for ErrorBuffer" );
        End_scanner ( domain, scanner );
        return(NULL);
      }
 
     DlsScanner_lex_init (&scanner->scan_instance);
-    DlsScanner_debug = Json_get_bool ( domain->config, "debug_dls" );
     DlsScanner_set_extra( (void *)scanner, scanner->scan_instance );
 
     return(scanner);
@@ -685,70 +702,71 @@ end:
 /* Entrée: le domaine d'application et le PluginNode                                                                          */
 /* Sortie: résultat dans le PluginNode                                                                                        */
 /******************************************************************************************************************************/
- void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode )
+ void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode, gboolean dry_run )
   { struct ALIAS *alias;
-    gchar source[256];
     GSList *liste;
 
     if (!PluginNode)
-     { Info_new( __func__, LOG_ERR, domain, "DLS_TRAD PluginNode Error (is null)" );
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "DLS_TRAD PluginNode Error (is null)" );
        return;
      }
     gint compil_top       = Global.Top;
-    gchar *domain_uuid    = Json_get_string ( domain->config, "domain_uuid" );
     gchar *plugin_tech_id = Json_get_string ( PluginNode, "tech_id" );
-    Json_node_add_int ( PluginNode, "error_count",   0 );
-    Json_node_add_int ( PluginNode, "warning_count", 0 );
+    Json_add_int ( PluginNode, "error_count",   0 );
+    Json_add_int ( PluginNode, "warning_count", 0 );
 
-    Info_new( __func__, LOG_INFO, domain, "'%s': Starting traduction.", plugin_tech_id );
-    DB_Write ( domain, "UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id='%s'", plugin_tech_id );
-/************************************************ Descend le sourcecode sur disque ********************************************/
-    g_snprintf( source, sizeof(source), "/tmp/%s-%s.dls", domain_uuid, plugin_tech_id );
-    unlink ( source );
-    gint fd_source = open( source, O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR );
-    if (fd_source<0)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': Source creation failed %s (%s)", plugin_tech_id, source, strerror(errno) );
-       Json_node_add_string ( PluginNode, "compil_error", "Source creation failed" );
-       return;
-     }
-    gchar *sourcecode_to_write = Json_get_string ( PluginNode, "sourcecode" );
-    if (sourcecode_to_write) write ( fd_source, sourcecode_to_write, strlen (sourcecode_to_write) );
-    close(fd_source);
-
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Starting traduction.", plugin_tech_id );
+    if (!dry_run)
+     { DB_Write ( domain, "UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id='%s'", plugin_tech_id ); }
 /*********************************** Prépare la détection des bits unused en base de données **********************************/
-    Info_new( __func__, LOG_INFO, domain, "'%s': Preparing DB to detect unused bits", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `syns_motifs`     SET used=0 WHERE dls_id=%d", Json_get_int ( PluginNode, "dls_id" ) );
-    DB_Write ( domain, "UPDATE `mnemos_VISUEL`   SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_BI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_MONO`     SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_CI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_CH`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_DI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_DO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_AI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_AO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_HORLOGE`  SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_REGISTRE` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_WATCHDOG` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `mnemos_TEMPO`    SET used=0 WHERE tech_id='%s'", plugin_tech_id );
-    DB_Write ( domain, "UPDATE `msgs`            SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Preparing DB to detect unused bits", plugin_tech_id );
+    if (!dry_run)
+     { DB_Write ( domain, "UPDATE `syns_motifs`     SET used=0 WHERE dls_id=%d", Json_get_int ( PluginNode, "dls_id" ) );
+       DB_Write ( domain, "UPDATE `mnemos_VISUEL`   SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_BI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_MONO`     SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_CI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_CH`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_DI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_DO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_AI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_AO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_HORLOGE`  SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_REGISTRE` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_WATCHDOG` SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_TEMPO`    SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `msgs`            SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+     }
 
 /************************************************ Charge un scanner ***********************************************************/
     struct DLS_TRAD *Dls_scanner = New_scanner ( domain, PluginNode );
     if (!Dls_scanner) return;
+    Dls_scanner->dry_run = dry_run;
 
-    Info_new( __func__, LOG_INFO, domain, "'%s': Copy to disk OK. Parsing in progress", plugin_tech_id );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Parsing in progress", plugin_tech_id );
 /*********************************************************** Parsing **********************************************************/
-    FILE *rc = fopen( source, "r" );
+    gchar *sourcecode = Json_get_string ( PluginNode, "sourcecode" );
+    if (!sourcecode) sourcecode = "";
+    FILE *rc = fmemopen ( sourcecode, strlen(sourcecode), "r" );              /* Source isolé en mémoire, pas de fichier disque */
     if (!rc)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': Open source File Error", plugin_tech_id );
-       Json_node_add_string ( PluginNode, "compil_error", "Open source file error" );
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': fmemopen source error (%s)", plugin_tech_id, strerror(errno) );
+       Json_add_string ( PluginNode, "compil_error", "Open source memory stream error" );
        End_scanner ( domain, Dls_scanner );
        return;
      }
 
-    Emettre( Dls_scanner->scan_instance, " #include <Module_dls.h>\n" );
+    Emettre( Dls_scanner->scan_instance, " #include <abls-agent-dls/dls_plugin.h>\n" );
     Emettre( Dls_scanner->scan_instance, " #include <math.h>\n" );
+
+/*--------------------------------------- Controle de l'ABI version ----------------------------------------------------------*/
+    gchar abi_check[256];
+    g_snprintf ( abi_check, sizeof(abi_check),
+                 "#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != %d\n"
+                 "#error \"Incompatible DLS ABI\"\n"
+                 "#endif\n"
+                 "guint abi_version (void) { return DLS_ABI_VERSION; }\n",
+                 DLS_ABI_VERSION );
+    Emettre ( Dls_scanner->scan_instance, abi_check );
 /*--------------------------------------- Création des mnemoniques permanents ------------------------------------------------*/
     GList *options;
     options = New_option_chaine ( NULL, T_LIBELLE, "Statut de Synthèse de la communication du module" );
@@ -819,27 +837,29 @@ end:
     g_snprintf(chaine, sizeof(chaine),
               "/*******************************************************/\n"
               " gchar *version (void)\n"
-              "  { return(\"%s - %s\"); \n  }\n ", ABLS_API_VERSION, date );
+              "  { return(\"%s\"); \n  }\n"
+              " gchar *compil_date (void)\n"
+              "  { return(\"%s\"); \n  }\n ", ABLS_API_VERSION, date );
     Emettre( Dls_scanner->scan_instance, chaine );                                                    /* Ecriture du prologue */
     fclose(rc);
 
     if (Dls_scanner->nbr_erreur)
-     { Json_node_add_bool   ( PluginNode, "compil_status", TRUE );                             /* compil ok but errors in dls */
-       Json_node_add_string ( PluginNode, "errorlog", Dls_scanner->Error );
-       Json_node_add_int    ( PluginNode, "error_count", Dls_scanner->nbr_erreur );
-       Info_new( __func__, LOG_INFO, domain, "'%s': %d errors found", plugin_tech_id, Dls_scanner->nbr_erreur );
+     { Json_add_bool   ( PluginNode, "compil_status", TRUE );                             /* compil ok but errors in dls */
+       Json_add_string ( PluginNode, "errorlog", Dls_scanner->Error );
+       Json_add_int    ( PluginNode, "error_count", Dls_scanner->nbr_erreur );
+       Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': %d errors found", plugin_tech_id, Dls_scanner->nbr_erreur );
        End_scanner ( domain, Dls_scanner );
        return;
      }
 
-    Info_new( __func__, LOG_INFO, domain, "'%s': No parsing error, starting mnemonique import", plugin_tech_id );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': No parsing error, starting mnemonique import", plugin_tech_id );
 
     if ( Json_get_bool ( PluginNode, "enable" ) == FALSE )
      { Emettre_erreur_new ( Dls_scanner->scan_instance, "Warning: Plugin '%s' is not enabled", plugin_tech_id ); }
 
 /******************** Creation de la fonction de mapping et preparation des listes d'acronymes utilisés ***********************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"
-                                         " void remap_all_alias ( struct DLS_TO_PLUGIN *vars )\n"
+                                         " void remap_all_alias ( struct DLS_PLUGIN *plugin )\n"
                                          "  {\n");
     liste = Dls_scanner->Alias;                                 /* Libération des alias, et remonté d'un Warning si il y en a */
     while(liste)
@@ -946,7 +966,7 @@ end:
 
 /***************************************************** Initialisation du plugin ***********************************************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"
-                                         " void Init ( struct DLS_TO_PLUGIN *vars )\n"
+                                         " void Init ( struct DLS_PLUGIN *plugin )\n"
                                          "  {\n");
 
 /***************************************************** Init des Visuels *******************************************************/
@@ -995,7 +1015,7 @@ end:
           liste = liste->next;
         }
        if (first_of_group)
-        { g_snprintf ( chaine, sizeof(chaine), " )\n  { Dls_data_BI_set ( vars, _%s_%s, TRUE ); }\n",
+        { g_snprintf ( chaine, sizeof(chaine), " )\n  { Dls_data_BI_set ( plugin, _%s_%s, TRUE ); }\n",
                     first_of_group->tech_id, first_of_group->acronyme );
           Emettre ( Dls_scanner->scan_instance, chaine );
         }
@@ -1005,38 +1025,40 @@ end:
     Emettre( Dls_scanner->scan_instance, "}\n/*** EOF ***/" );
 
 /*--------------------------------------- Suppression des mnemoniques non utilisés -------------------------------------------*/
-    DB_Write ( domain, "DELETE FROM mnemos_MONO     WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_BI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_AI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_AO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_DI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_DO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_REGISTRE WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_TEMPO    WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_CI       WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_CH       WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM msgs            WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_HORLOGE  WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_WATCHDOG WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM mnemos_VISUEL   WHERE tech_id='%s' AND used=0", plugin_tech_id );
-    DB_Write ( domain, "DELETE FROM syns_motifs     WHERE dls_id=%d AND used=0", Json_get_int ( PluginNode, "dls_id" ) );
+    if (!dry_run)
+     { DB_Write ( domain, "DELETE FROM mnemos_MONO     WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_BI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_AI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_AO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_DI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_DO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_REGISTRE WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_TEMPO    WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_CI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_CH       WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM msgs            WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_HORLOGE  WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_WATCHDOG WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_VISUEL   WHERE tech_id='%s' AND used=0", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM syns_motifs     WHERE dls_id=%d AND used=0", Json_get_int ( PluginNode, "dls_id" ) );
 
 /*---------------------------------------------------- Erase old mapping -----------------------------------------------------*/
-    DB_Write ( domain, "UPDATE mappings SET tech_id=NULL, acronyme=NULL WHERE tech_id='%s' "
-                       " AND acronyme NOT IN (SELECT acronyme FROM dictionnaire WHERE tech_id='%s') ",
-                       plugin_tech_id, plugin_tech_id );
+       DB_Write ( domain, "UPDATE mappings SET tech_id=NULL, acronyme=NULL WHERE tech_id='%s' "
+                          " AND acronyme NOT IN (SELECT acronyme FROM dictionnaire WHERE tech_id='%s') ",
+                          plugin_tech_id, plugin_tech_id );
 
 /*------------------------------------------ Met a jour les parametres des visuels -------------------------------------------*/
-    VISUEL_Update_tree_by_tech_id ( domain, plugin_tech_id );
+       VISUEL_Update_tree_by_tech_id ( domain, plugin_tech_id );
+     }
 
 /*-------------------------------------- Fin de traduction sans erreur + import mnemo ok -------------------------------------*/
     gint compil_time = Global.Top - compil_top;
-    Json_node_add_int    ( PluginNode, "warning_count", Dls_scanner->nbr_erreur );
-    Json_node_add_string ( PluginNode, "errorlog",      Dls_scanner->Error );
-    Json_node_add_bool   ( PluginNode, "compil_status", TRUE );
-    Json_node_add_int    ( PluginNode, "compil_time",   compil_time );
-    Json_node_add_string ( PluginNode, "codec",         Dls_scanner->Buffer );                     /* Sauvegarde dans le Json */
+    Json_add_int    ( PluginNode, "warning_count", Dls_scanner->nbr_erreur );
+    Json_add_string ( PluginNode, "errorlog",      Dls_scanner->Error );
+    Json_add_bool   ( PluginNode, "compil_status", TRUE );
+    Json_add_int    ( PluginNode, "compil_time",   compil_time );
+    Json_add_string ( PluginNode, "codec",         Dls_scanner->Buffer );                     /* Sauvegarde dans le Json */
     End_scanner ( domain, Dls_scanner );
-    Info_new( __func__, LOG_NOTICE, domain, "'%s': Compiled in %03.1fs", plugin_tech_id, compil_time/10.0 );
+    Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Compiled in %03.1fs", plugin_tech_id, compil_time/10.0 );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

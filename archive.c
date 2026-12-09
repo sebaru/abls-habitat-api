@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* archive.c       Gestion des archives dans l'API                                                                            */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                14.05.2022 10:17:36 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                14.05.2022 10:17:36 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * archive.c
  * This file is part of Watchdog
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -40,16 +40,18 @@
 /* Entrée: Le domaine, l'élement a archiver                                                                                   */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- gboolean ARCHIVE_Handle_one ( struct DOMAIN *domain, JsonNode *element )
-  { if (!Json_has_member (element, "tech_id"))   return(FALSE);
-    if (!Json_has_member (element, "acronyme"))  return(FALSE);
+ gboolean ARCHIVE_Handle_one ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, JsonNode *element )
+  { if (! (domain && element) ) return(FALSE);
     if (!Json_has_member (element, "date_sec"))  return(FALSE);
     if (!Json_has_member (element, "date_usec")) return(FALSE);
     if (!Json_has_member (element, "valeur"))    return(FALSE);
 
-    gchar *tech_id  = Json_get_string ( element, "tech_id" );
-    gchar *acronyme = Json_get_string ( element, "acronyme" );
-
+    /* Injectés dans une requete SQL imbriquée: Normaliser_chaine ne suffit pas */
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "archive", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return(FALSE);
+     }
      /* On met la requete en attente dans la table cleanup pour éviter les délais d'insert en cas de sauvegardes des archives */
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, "
                "requete='INSERT INTO histo_bit (tech_id, acronyme, date_time, valeur) "
@@ -58,7 +60,6 @@
                Json_get_int    ( element, "date_sec" ),
                Json_get_int    ( element, "date_usec" ),
                Json_get_double ( element, "valeur" ) );
-
     return(TRUE);
   }
 /******************************************************************************************************************************/
@@ -75,11 +76,9 @@
     if (!g_str_has_prefix ( tablename_src, "histo_bit_" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tablename is wrong", NULL ); return; }
 
-    soup_server_message_pause (  msg );
     gchar *tablename = Normaliser_chaine ( tablename_src );
     gboolean retour = DB_Arch_Write ( domain, "DROP TABLE `%s`", tablename );
     g_free( tablename );
-    soup_server_message_unpause (  msg );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Archive deleted", NULL );
@@ -105,9 +104,10 @@
                                 archive_hot_retention, archive_cold_retention, Json_get_string ( domain->config, "domain_uuid" ) );
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
 
-    Json_node_add_int ( domain->config, "archive_hot_retention",  archive_hot_retention );
-    Json_node_add_int ( domain->config, "archive_cold_retention", archive_cold_retention );
+    Json_add_int ( domain->config, "archive_hot_retention",  archive_hot_retention );
+    Json_add_int ( domain->config, "archive_cold_retention", archive_cold_retention );
 
+    Audit_log ( domain, token, "ARCHIVE", "Archive retention changed: hot=%d days, cold=%d days", archive_hot_retention, archive_cold_retention );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain Archive updated", NULL );
   }
 /******************************************************************************************************************************/
@@ -143,11 +143,14 @@
 
     pthread_t TID;
     if ( pthread_create( &TID, NULL, (void *)ARCHIVE_REBUILD_thread, thread_info ) )
-     { Info_new( __func__, LOG_ERR, domain, "Error while pthreading DB_Cleanup: %s", strerror(errno) );
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading DB_Cleanup: %s", strerror(errno) );
        g_free(thread_info); /* Si erreur */
        Http_Send_json_response ( msg, FALSE, "Pthread Error", NULL );
      }
-    else Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rebuild in progress", NULL );
+    else
+     { Audit_log ( domain, token, "ARCHIVE", "Archive rebuild requested for partition %s", partname_src );
+       Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rebuild in progress", NULL );
+     }
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_STATUS_HOT_request_get: Renvoi la status des tables d'archivages                                                   */
@@ -162,7 +165,7 @@
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    Json_node_add_int    ( RootNode, "archive_hot_retention",  Json_get_int ( domain->config, "archive_hot_retention" ) );
+    Json_add_int    ( RootNode, "archive_hot_retention",  Json_get_int ( domain->config, "archive_hot_retention" ) );
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
     DB_Arch_Read ( domain, 60, RootNode, NULL,
                    "SELECT SUM(table_rows) AS nbr_hot_archives, "
@@ -190,15 +193,15 @@
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    Json_node_add_int    ( RootNode, "archive_cold_retention", Json_get_int ( domain->config, "archive_cold_retention" ) );
+    Json_add_int    ( RootNode, "archive_cold_retention", Json_get_int ( domain->config, "archive_cold_retention" ) );
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
 
     DB_Arch_Read ( domain, 60, RootNode, NULL,
                    "SELECT SUM(table_rows) AS nbr_cold_archives, "
                    "ROUND(SUM((DATA_LENGTH + INDEX_LENGTH)) / 1024 / 1024, 2) AS size_cold_archives "
                    "FROM information_schema.tables WHERE table_schema='%s' AND table_name LIKE 'histo_bit_%%'", domain_uuid );
-    if (!Json_has_member ( RootNode, "nbr_cold_archives"))  Json_node_add_int ( RootNode, "nbr_cold_archives", 0 );
-    if (!Json_has_member ( RootNode, "size_cold_archives")) Json_node_add_int ( RootNode, "size_cold_archives", 0 );
+    if (!Json_has_member ( RootNode, "nbr_cold_archives"))  Json_add_int ( RootNode, "nbr_cold_archives", 0 );
+    if (!Json_has_member ( RootNode, "size_cold_archives")) Json_add_int ( RootNode, "size_cold_archives", 0 );
 
     DB_Arch_Read ( domain, 60, RootNode, "tables",
                    "SELECT TABLE_NAME AS tablename, TABLE_ROWS AS nbr_archives, ROUND((DATA_LENGTH + INDEX_LENGTH) / 1024 / 1024, 2) AS size "
@@ -216,13 +219,13 @@
     struct tm oldest;
     gchar *domain_uuid  = Json_get_string ( domain->config, "domain_uuid" );
     gint cold_retention = Json_get_int ( domain->config, "archive_cold_retention" );
-    if (!cold_retention) { Info_new( __func__, LOG_ERR, domain, "Cold Retention is disabled." ); return; }
+    if (!cold_retention) { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Cold Retention is disabled." ); return; }
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
     if (hot_retention<1) hot_retention = 1;
-    Info_new( __func__, LOG_NOTICE, domain, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
+    Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
     Get_previous_time ( &oldest, hot_retention+1 );
-    JsonNode *RootNode = Json_node_create ();
-    if (!RootNode) { Info_new( __func__, LOG_INFO, domain, "Memory Error when deleting old cold tables" ); return; }
+    JsonNode *RootNode = Json_create ();
+    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return; }
     DB_Arch_Read ( domain, 0, RootNode, "partitions",                         /* Recherche des partitions chaudes à supprimer */
                    "SELECT CAST(SUBSTRING(PARTITION_NAME, 3, 4) AS UNSIGNED) AS annee, "
                    "       CAST(SUBSTRING(PARTITION_NAME, 7, 2) AS UNSIGNED) AS mois "
@@ -232,7 +235,7 @@
                    "AND PARTITION_NAME != 'p_new' ",
                    domain_uuid, oldest.tm_year+1900, oldest.tm_mon+1 );
 
-    Info_new( __func__, LOG_NOTICE, domain, "Move '%d' partitions to cold table", Json_get_int ( RootNode, "nbr_partitions" ) );
+    Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Move '%d' partitions to cold table", Json_get_int ( RootNode, "nbr_partitions" ) );
     GList *Parts = json_array_get_elements ( Json_get_array ( RootNode, "partitions" ) );
     GList *parts = Parts;
     while(parts)
@@ -242,20 +245,20 @@
        g_snprintf ( src_partname,  sizeof(src_partname),  "p_%d%02d", annee, mois );
        g_snprintf ( dst_tablename, sizeof(dst_tablename), "histo_bit_%d", annee );
 
-       Info_new( __func__, LOG_NOTICE, domain, "Create cold table '%s'", dst_tablename );
+       Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Create cold table '%s'", dst_tablename );
        DB_Arch_Write ( domain, "CREATE TABLE IF NOT EXISTS `%s` LIKE `histo_bit`", dst_tablename );
 
-       Info_new( __func__, LOG_NOTICE, domain, "Hot to Cold: move partition '%s' to table '%s'", src_partname, dst_tablename );
+       Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Hot to Cold: move partition '%s' to table '%s'", src_partname, dst_tablename );
        if ( DB_Arch_Write ( domain, "INSERT INTO `%s` (tech_id, acronyme, date_time, valeur) "
                                     "SELECT tech_id, acronyme, date_time, valeur FROM histo_bit PARTITION(%s) "
                                     "ON DUPLICATE KEY UPDATE valeur = VALUES ( valeur )", dst_tablename, src_partname ) )
-        { Info_new( __func__, LOG_NOTICE, domain, "Moving OK: Now delete old partition '%s'", src_partname );
+        { Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Moving OK: Now delete old partition '%s'", src_partname );
           DB_Arch_Write ( domain, "ALTER TABLE `histo_bit` DROP PARTITION %s;", src_partname );
-        } else Info_new( __func__, LOG_ERR, domain, "Error when moving hot '%s' to cold '%s'", src_partname, dst_tablename );
+        } else Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error when moving hot '%s' to cold '%s'", src_partname, dst_tablename );
        parts = g_list_next(parts);
      }
     g_list_free(Parts);
-    json_node_unref ( RootNode );
+    Json_unref ( RootNode );
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_HOT_TO_COLD_request_post: Pousse les archives hots vers cold                                                       */
@@ -268,9 +271,10 @@
 
     pthread_t TID;
     if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Move_hot_to_cold, domain ) )
-     { Info_new( __func__, LOG_ERR, domain, "Error while pthreading: %s", strerror(errno) ); }
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
+    else
+     { Audit_log ( domain, token, "ARCHIVE", "Archive data are moving from hot to cold storage" ); }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, NULL );
-    soup_server_message_unpause (  msg );
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_Delete_old_cold: Lance la suppression des anciennes tables froides                                                 */
@@ -283,16 +287,16 @@
     gint cold_retention = Json_get_int ( domain->config, "archive_cold_retention" );
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
     if (hot_retention<1) hot_retention = 1;
-    Info_new( __func__, LOG_NOTICE, domain, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
+    Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
     Get_previous_time ( &prev, hot_retention + cold_retention*12 );                              /* Conversion: mois -> année */
-    JsonNode *RootNode = Json_node_create ();
-    if (!RootNode) { Info_new( __func__, LOG_INFO, domain, "Memory Error when deleting old cold tables" ); return; }
+    JsonNode *RootNode = Json_create ();
+    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return; }
     DB_Arch_Read ( domain, 0, RootNode, "tables",                                         /* Recherche des tables a supprimer */
                    "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
                    "WHERE TABLE_SCHEMA='%s' AND TABLE_NAME LIKE 'histo_bit_%%' "
                    "AND CAST(SUBSTRING(TABLE_NAME, 11) AS UNSIGNED) < '%d'", domain_uuid, prev.tm_year+1900 );
 
-    Info_new( __func__, LOG_NOTICE, domain, "Delete '%d' old cold tables < '%d'",
+    Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Delete '%d' old cold tables < '%d'",
               Json_get_int ( RootNode, "nbr_tables" ), prev.tm_year+1900 );
 
     GList *Tables = json_array_get_elements ( Json_get_array ( RootNode, "tables" ) );
@@ -300,12 +304,12 @@
     while(tables)
      { JsonNode *element = tables->data;
        gchar *tablename = Json_get_string ( element, "TABLE_NAME" );
-       Info_new( __func__, LOG_NOTICE, domain, "Delete old cold table '%s'", tablename );
+       Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Delete old cold table '%s'", tablename );
        DB_Arch_Write ( domain, "DROP TABLE `%s`", tablename );
        tables = g_list_next(tables);
      }
     g_list_free(Tables);
-    json_node_unref ( RootNode );
+    Json_unref ( RootNode );
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_DELETE_COLD_request_delete: DROP les archives froides                                                              */
@@ -318,7 +322,7 @@
 
     pthread_t TID;
     if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Delete_old_cold, domain ) )
-     { Info_new( __func__, LOG_ERR, domain, "Error while pthreading: %s", strerror(errno) ); }
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, NULL );
   }
 /******************************************************************************************************************************/
@@ -332,7 +336,7 @@
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
     if (hot_retention<1) hot_retention = 1;
     gint cold_retention = Json_get_int ( domain->config, "archive_cold_retention" );
-    Info_new( __func__, LOG_NOTICE, domain, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
+    Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
 
 /*------------------------------------- Création de la nouvelle partition du mois --------------------------------------------*/
     if (Global.Top_localtime.tm_mday == 1)                                                         /* Si premier jour du mois */
@@ -340,7 +344,7 @@
        Get_previous_time ( &prev, 1 );
        gint now_year = Global.Top_localtime.tm_year + 1900;
        gint now_mon  = Global.Top_localtime.tm_mon;
-       Info_new( __func__, LOG_NOTICE, domain, "First Day of month, create partition 'p_%d%02d'", prev.tm_year+1900, prev.tm_mon+1 );
+       Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "First Day of month, create partition 'p_%d%02d'", prev.tm_year+1900, prev.tm_mon+1 );
        DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, "
                           "requete=\"ALTER TABLE histo_bit REORGANIZE PARTITION p_new INTO ( "
                           "PARTITION p_%d%02d VALUES LESS THAN (TO_DAYS('%d-%02d-01')), "
@@ -352,9 +356,9 @@
        ARCHIVE_Delete_old_cold ( domain );
      }
 /*---------------------------------------------- Defragmentation des partitions ----------------------------------------------*/
-    JsonNode *RootNode = Json_node_create ();
+    JsonNode *RootNode = Json_create ();
     if (!RootNode)
-     { Info_new( __func__, LOG_INFO, domain, "Memory Error when defragmenting tables" ); }
+     { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when defragmenting tables" ); }
     else
      { DB_Arch_Read ( domain, 0, RootNode, NULL,
                       "SELECT PARTITION_NAME AS part_name, (DATA_FREE/(DATA_LENGTH+INDEX_LENGTH))*100 AS pct_unused "
@@ -369,10 +373,10 @@
        gchar  *partition  = Json_get_string ( RootNode, "part_name" );
        gdouble pct_unused = Json_get_double ( RootNode, "pct_unused" );
        if (pct_unused > 5.0)                                                     /* Pour toute table fragmentée de plus de 5% */
-        { Info_new( __func__, LOG_NOTICE, domain, "Rebuilding partition '%s' with pct_unused=%f%%", partition, pct_unused );
+        { Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Rebuilding partition '%s' with pct_unused=%f%%", partition, pct_unused );
           DB_Arch_Write ( domain, "ALTER TABLE histo_bit REBUILD PARTITION %s;", partition );
         }
-       json_node_unref ( RootNode );
+       Json_unref ( RootNode );
      }
   }
 /******************************************************************************************************************************/
@@ -387,7 +391,7 @@
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
     if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Daily_update_thread, domain ) )
-     { Info_new( __func__, LOG_ERR, domain, "Error while pthreading: %s", strerror(errno) ); }
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
     return(FALSE); /* False = on continue */
   }
 /******************************************************************************************************************************/
@@ -459,12 +463,17 @@
     if (! (1 <= nbr_courbe && nbr_courbe<=8) )
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Wrong nbr_courbe", NULL ); return; }
 
+    for (gint nbr=1; nbr<=nbr_courbe; nbr++)                /* Injectés dans la requete construite: validation stricte amont */
+     { JsonNode *courbe = json_array_get_element ( Json_get_array ( request, "courbes" ), nbr-1 );
+       if (Http_fail_if_invalid_tech_id ( domain, path, msg, courbe, "tech_id" )) return;
+       if (Http_fail_if_invalid_acronyme ( domain, path, msg, courbe, "acronyme" )) return;
+     }
+
 /************************************************ Préparation du buffer JSON **************************************************/
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
 
-    soup_server_message_pause (  msg );
 
     gint taille_requete = 1;
     gchar *requete      = g_try_malloc0(taille_requete);
@@ -517,11 +526,11 @@
     gboolean first = TRUE;
     for (nbr=1; nbr<=nbr_courbe; nbr++)
      { g_snprintf( nom_courbe, sizeof(nom_courbe), "courbe%d", nbr );
-       JsonNode *json_courbe = Json_node_add_objet ( RootNode, nom_courbe );
+       JsonNode *json_courbe = Json_add_object ( RootNode, nom_courbe );
 
        JsonNode *courbe = json_array_get_element ( Json_get_array ( request, "courbes" ), nbr-1 );
-       gchar *tech_id  = Normaliser_chaine ( Json_get_string ( courbe, "tech_id" ) );
-       gchar *acronyme = Normaliser_chaine ( Json_get_string ( courbe, "acronyme" ) );
+       gchar *tech_id  = Json_get_string ( courbe, "tech_id" );
+       gchar *acronyme = Json_get_string ( courbe, "acronyme" );
        gchar *methode_src = Json_get_string ( courbe, "methode" );
        gchar *methode = "AVG";
        if(methode_src)
@@ -551,9 +560,6 @@
         }
 
        first = FALSE;
-
-       g_free(tech_id);
-       g_free(acronyme);
      }
 
     g_snprintf ( chaine, sizeof(chaine), "ORDER BY %s", group_by );
@@ -565,6 +571,5 @@
     g_free(requete);
 
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
-    soup_server_message_unpause ( msg );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

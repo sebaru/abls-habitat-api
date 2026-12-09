@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* database.c          Gestion des connexions à la base de données                                                            */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                16.02.2022 09:42:50 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                16.02.2022 09:42:50 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * db.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -50,15 +50,15 @@
 
     const gchar *end;
     if (!g_utf8_validate( pre_comment, -1, &end ))                                                      /* Validate la chaine */
-     { Info_new( __func__, LOG_WARNING, NULL, "Could not validate UTF8 string" );
-       Info_new( __func__, LOG_WARNING, NULL, "%s", pre_comment );
+     { Info ( __func__, "database", "master", LOG_WARNING, "Could not validate UTF8 string" );
+       Info ( __func__, "database", "master", LOG_WARNING, "%s", pre_comment );
        return(NULL);
      }
 
     comment = g_try_malloc0( (2*g_utf8_strlen(pre_comment, -1))*6 + 1 );                  /* Au pire, ts les car sont doublés */
                                                                                                       /* *6 pour gerer l'utf8 */
     if (!comment)
-     { Info_new( __func__, LOG_WARNING, NULL, "Normaliser_chaine: memory error %s", pre_comment );
+     { Info ( __func__, "database", "master", LOG_ALERT, "Normaliser_chaine: memory error %s", pre_comment );
        return(NULL);
      }
     source = pre_comment;
@@ -91,18 +91,12 @@
 /******************************************************************************************************************************/
  static gint DB_Pool_take ( struct DOMAIN *domain )
   { if (!domain) return(-1);
-    if (!domain->db_slot[0].db_mysql)
-     { Info_new( __func__, LOG_ERR, domain, "No pool available. Starting." );
-       if (!DB_Pool_init ( domain ))
-        { Info_new( __func__, LOG_ERR, domain, "Failed to start DB_Pool. Dropping." );
-          return(-1);
-        }
-     }
-
+                                            /* Slots figés par DB_Pool_init avant publication du domaine: lecture sans verrou */
     for (gint i=0; i<DATABASE_POOL_SIZE; i++)
-     { if ( pthread_mutex_trylock ( &domain->db_slot[i].db_mutex ) == 0 ) return(i); }
+     { if ( domain->db_slot[i].db_mysql && g_mutex_trylock ( &domain->db_slot[i].db_mutex ) ) return(i); }
 
-    Info_new( __func__, LOG_ERR, domain, "All pool are busy." );
+    Info ( __func__, "database", domain->uuid, LOG_ERR, "%s",
+          (domain->db_slot[0].db_mysql ? "All pool are busy." : "No pool available.") );
     return(-1);
   }
 /******************************************************************************************************************************/
@@ -114,7 +108,7 @@
   { if (!domain) return;
     if (i<0 || i>=DATABASE_POOL_SIZE) return;
 
-    pthread_mutex_unlock ( &domain->db_slot[i].db_mutex );
+    g_mutex_unlock ( &domain->db_slot[i].db_mutex );
   }
 /******************************************************************************************************************************/
 /* DB_Arch_Pool_take: Prend un token dans le pool de connexion base de données d'archivage                                    */
@@ -123,18 +117,12 @@
 /******************************************************************************************************************************/
  static gint DB_Arch_Pool_take ( struct DOMAIN *domain )
   { if (!domain) return(-1);
-    if (!domain->arch_db_slot[0].db_mysql)
-     { Info_new( __func__, LOG_ERR, domain, "No pool available. Starting." );
-       if (!DB_Arch_Pool_init ( domain ))
-        { Info_new( __func__, LOG_ERR, domain, "Failed to start DB_Arch_Pool. Dropping." );
-          return(-1);
-        }
-     }
-
+                                       /* Slots figés par DB_Arch_Pool_init avant publication du domaine: lecture sans verrou */
     for (gint i=0; i<DATABASE_POOL_SIZE; i++)
-     { if ( pthread_mutex_trylock ( &domain->arch_db_slot[i].db_mutex ) == 0 ) return(i); }
+     { if ( domain->arch_db_slot[i].db_mysql && g_mutex_trylock ( &domain->arch_db_slot[i].db_mutex ) ) return(i); }
 
-    Info_new( __func__, LOG_ERR, domain, "All pool are busy." );
+    Info ( __func__, "database", domain->uuid, LOG_ERR, "%s",
+           (domain->arch_db_slot[0].db_mysql ? "All pool are busy." : "No pool available.") );
     return(-1);
   }
 /******************************************************************************************************************************/
@@ -146,7 +134,7 @@
   { if (!domain) return;
     if (i<0 || i>=DATABASE_POOL_SIZE) return;
 
-    pthread_mutex_unlock ( &domain->arch_db_slot[i].db_mutex );
+    g_mutex_unlock ( &domain->arch_db_slot[i].db_mutex );
   }
 /******************************************************************************************************************************/
 /* DB_Write: Envoie une requete en parametre au serveur de base de données                                                    */
@@ -156,8 +144,8 @@
   { gboolean retour = FALSE;
     va_list ap;
 
-    if (!domain )
-     { Info_new( __func__, LOG_ERR, domain, "Domain not found. Dropping." ); return(FALSE); }
+    if (!domain)
+     { Info ( __func__, "database", "master", LOG_ERR, "Domain not found. Dropping." ); return(FALSE); }
 
     setlocale( LC_ALL, "C" );                                            /* Pour le formattage correct des , . dans les float */
     va_start( ap, format );
@@ -165,7 +153,7 @@
     va_end ( ap );
     gchar *requete = g_try_malloc(taille+1);
     if (!requete)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: Memory Error for '%s'", requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ALERT, "DB FAILED: Memory Error for '%s'", format );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "Memory Error" );
        return(FALSE);
      }
@@ -176,16 +164,16 @@
     va_end ( ap );
     gint i = DB_Pool_take ( domain );
     if (i == -1)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: No pool available for '%s'", requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: No pool available for '%s'", requete );
        retour = FALSE;
      }
     else if ( mysql_query ( domain->db_slot[i].db_mysql, requete ) )
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: %s for '%s'", (char *)mysql_error(domain->db_slot[i].db_mysql), requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: %s for '%s'", (char *)mysql_error(domain->db_slot[i].db_mysql), requete );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", (char *)mysql_error(domain->db_slot[i].db_mysql) );
        retour = FALSE;
      }
     else
-     { Info_new( __func__, LOG_DEBUG, domain, "DB OK in %04.1fs: '%s'", (Global.Top - top) / 10.0, requete );
+     { Info ( __func__, "database", domain->uuid, LOG_DEBUG, "DB OK in %04.1fs: '%s'", (Global.Top - top) / 10.0, requete );
        retour = TRUE;
      }
     DB_Pool_unlock ( domain, i );
@@ -201,7 +189,7 @@
     va_list ap;
 
     if (!domain)
-     { Info_new( __func__, LOG_ERR, domain, "Domain not found. Dropping." ); return(FALSE); }
+     { Info ( __func__, "database", "master", LOG_ERR, "Domain not found. Dropping." ); return(FALSE); }
 
     setlocale( LC_ALL, "C" );                                            /* Pour le formattage correct des , . dans les float */
     va_start( ap, format );
@@ -209,7 +197,7 @@
     va_end ( ap );
     gchar *requete = g_try_malloc(taille+1);
     if (!requete)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: Memory Error for '%s'", requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ALERT, "DB FAILED: Memory Error for '%s'", format );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "Memory Error" );
        return(FALSE);
      }
@@ -220,16 +208,16 @@
     va_end ( ap );
     gint i = DB_Arch_Pool_take ( domain );
     if (i==-1)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: No pool available for '%s'", requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: No pool available for '%s'", requete );
        retour = FALSE;
      }
     else if ( mysql_query ( domain->arch_db_slot[i].db_mysql, requete ) )
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: %s for '%s'", (char *)mysql_error(domain->arch_db_slot[i].db_mysql), requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: %s for '%s'", (char *)mysql_error(domain->arch_db_slot[i].db_mysql), requete );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", (char *)mysql_error(domain->arch_db_slot[i].db_mysql) );
        retour = FALSE;
      }
     else
-     { Info_new( __func__, LOG_DEBUG, domain, "DB OK in %04.1fs: '%s'", (Global.Top - top) / 10.0, requete );
+     { Info ( __func__, "database", domain->uuid, LOG_DEBUG, "DB OK in %04.1fs: '%s'", (Global.Top - top) / 10.0, requete );
        retour = TRUE;
      }
     DB_Arch_Pool_unlock ( domain, i );
@@ -248,45 +236,43 @@
         { mysql_close ( domain->db_slot[i].db_mysql );
           domain->db_slot[i].db_mysql = NULL;
         }
-       if (domain->db_slot[i].db_cache)
-        { memcached_free( domain->db_slot[i].db_cache );
-          domain->db_slot[i].db_cache = NULL;
-        }
-       pthread_mutex_destroy( &domain->db_slot[i].db_mutex );
+       g_mutex_clear ( &domain->db_slot[i].db_mutex );
      }
     for (i=0; i<DATABASE_POOL_SIZE; i++)
      { if (domain->arch_db_slot[i].db_mysql)
         { mysql_close ( domain->arch_db_slot[i].db_mysql );
           domain->arch_db_slot[i].db_mysql = NULL;
         }
-       if (domain->arch_db_slot[i].db_cache)
-        { memcached_free( domain->arch_db_slot[i].db_cache );
-          domain->arch_db_slot[i].db_cache = NULL;
-        }
-       pthread_mutex_destroy( &domain->arch_db_slot[i].db_mutex );
+       g_mutex_clear ( &domain->arch_db_slot[i].db_mutex );
      }
   }
 /******************************************************************************************************************************/
 /* DB_Pool_init: Alloue un pool de connexion vers la base de données du domain en parametre                                   */
 /* Entrée: le json representant le domaine                                                                                    */
 /* Sortie: FALSE si erreur                                                                                                    */
+/* Appelée une seule fois par DOMAIN_Load_one, avant publication du domaine. Les slots sont ensuite figés jusqu'à DB_Pool_end */
 /******************************************************************************************************************************/
  gboolean DB_Pool_init ( struct DOMAIN *domain )
   { if (!domain)
-     { Info_new( __func__, LOG_ERR, NULL, "No domain selected, DBConnect failed" );
+     { Info ( __func__, "database", "master", LOG_ERR, "No domain selected, DBConnect failed" );
        return(FALSE);
      }
+
+    for (gint slot=0; slot<DATABASE_POOL_SIZE; slot++)         /* Tous les mutex sont valides, même en cas d'échec ci-dessous */
+     { g_mutex_init ( &domain->db_slot[slot].db_mutex ); }
 
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
 
     if (!Json_has_member ( domain->config, "db_password" ))
-     { Info_new( __func__, LOG_ERR, domain, "db_password is missing. DBConnect failed." );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "db_password is missing. DBConnect failed." );
        return(FALSE);
      }
 
     gchar *db_hostname = Json_get_string ( Global.config, "db_hostname" );
+    if (!db_hostname || !*db_hostname) db_hostname = "127.0.0.1";
     gchar *db_database = domain_uuid;
     gint   db_port     = Json_get_int    ( Global.config, "db_port" );
+    if (db_port <= 0) db_port = 3306;
     gchar *db_username, *db_password;
     if (!strcasecmp ( domain_uuid, "master" ) )
      { db_username = "root";
@@ -297,19 +283,13 @@
        db_password = Json_get_string ( domain->config, "db_password" );
      }
 
-    gchar *memcached_options    = Json_get_string ( Global.config, "memcached_options" );
-    gint memcached_options_size = 0;
-    if (memcached_options) memcached_options_size = strlen ( memcached_options );
-
     gint i;
     for (i=0; i<DATABASE_POOL_SIZE; i++)
      { domain->db_slot[i].db_mysql = mysql_init(NULL);
        if (!domain->db_slot[i].db_mysql)
-        { Info_new( __func__, LOG_ERR, domain, "Unable to init domain database pool %d", i );
+        { Info ( __func__, "database", domain->uuid, LOG_ERR, "Unable to init domain database pool %d", i );
           break;
         }
-
-       pthread_mutex_init( &domain->db_slot[i].db_mutex, NULL );
 
        my_bool reconnect = 1;
        mysql_options( domain->db_slot[i].db_mysql, MYSQL_OPT_RECONNECT, &reconnect );
@@ -318,50 +298,51 @@
        mysql_options( domain->db_slot[i].db_mysql, MYSQL_SET_CHARSET_NAME, (void *)"utf8" );
 
        if ( ! mysql_real_connect( domain->db_slot[i].db_mysql, db_hostname, db_username, db_password, db_database, db_port, NULL, 0 ) )
-        { Info_new( __func__, LOG_ERR, domain, "Mysql_real_connect failed to connect to %s@%s:%d/%s for pool %d -> %s",
+        { Info ( __func__, "database", domain->uuid, LOG_ERR, "Mysql_real_connect failed to connect to %s@%s:%d/%s for pool %d -> %s",
                     db_username, db_hostname, db_port, db_database, i,
                     (char *) mysql_error(domain->db_slot[i].db_mysql) );
           mysql_close( domain->db_slot[i].db_mysql );
           domain->db_slot[i].db_mysql = NULL;
           break;
         }
-       else if (memcached_options && memcached_options_size) /* Si ok, préparation du cache */
-        { domain->db_slot[i].db_cache = memcached ( memcached_options, memcached_options_size );
-          if (domain->db_slot[i].db_cache)
-             { Info_new( __func__, LOG_NOTICE,  domain, "Slot '%d': Using DB Cache with options '%s'", i, memcached_options ); }
-          else Info_new( __func__, LOG_WARNING, domain, "slot '%d': Error, not using DB Cache (options '%s')", i, memcached_options );
-        }
      }
 
     if (!i)
-     { Info_new( __func__, LOG_ERR, domain, "Cannot load any DBPool for %s@%s:%d on %s", db_username, db_hostname, db_port, db_database );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot load any DBPool for %s@%s:%d on %s", db_username, db_hostname, db_port, db_database );
        return(FALSE);
      }
-    Info_new( __func__, LOG_INFO, domain, "%d/%d Pools OK with %s@%s:%d on %s",
+    Info ( __func__, "database", domain->uuid, LOG_INFO, "%d/%d Pools OK with %s@%s:%d on %s",
               i, DATABASE_POOL_SIZE, db_username, db_hostname, db_port, db_database );
+    DB_Cache_invalidate ( domain );                        /* Repart sur une génération neuve, le cache peut être obsolète */
     return(TRUE);
   }
 /******************************************************************************************************************************/
 /* DB_Arch_Pool_init: Alloue un pool de connexion vers la base de données d'archive du domain en parametre                    */
 /* Entrée: toutes les infos necessaires a la connexion                                                                        */
 /* Sortie: FALSE si erreur                                                                                                    */
+/* Appelée une seule fois par DOMAIN_Load_one, avant publication du domaine. Les slots sont ensuite figés jusqu'à DB_Pool_end */
 /******************************************************************************************************************************/
  gboolean DB_Arch_Pool_init ( struct DOMAIN *domain )
   { if (!domain)
-     { Info_new( __func__, LOG_ERR, NULL, "No domain selected, DBConnect failed" );
+     { Info ( __func__, "database", "master", LOG_ERR, "No domain selected, DBConnect failed" );
        return(FALSE);
      }
 
+    for (gint slot=0; slot<DATABASE_POOL_SIZE; slot++)         /* Tous les mutex sont valides, même en cas d'échec ci-dessous */
+     { g_mutex_init ( &domain->arch_db_slot[slot].db_mutex ); }
+
     if (!Json_has_member ( domain->config, "db_password" ))
-     { Info_new( __func__, LOG_ERR, domain, "db_password is missing. DBArchConnect failed." );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "db_password is missing. DBArchConnect failed." );
        return(FALSE);
      }
 
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
 
     gchar *db_hostname = Json_get_string ( Global.config, "db_arch_hostname" );
+    if (!db_hostname || !*db_hostname) db_hostname = "127.0.0.1";
     gchar *db_database = domain_uuid;
     gint   db_port     = Json_get_int    ( Global.config, "db_arch_port" );
+    if (db_port <= 0) db_port = 3306;
     gchar *db_username, *db_password;
     if (!strcasecmp ( domain_uuid, "master" ) )
      { db_username = "root";
@@ -372,19 +353,14 @@
        db_password = Json_get_string ( domain->config, "db_password" );
      }
 
-    gchar *memcached_options    = Json_get_string ( Global.config, "memcached_options" );
-    gint memcached_options_size = 0;
-    if (memcached_options) memcached_options_size = strlen ( memcached_options );
-
     gint i;
     for (i=0; i<DATABASE_POOL_SIZE; i++)
      { domain->arch_db_slot[i].db_mysql = mysql_init(NULL);
        if (!domain->arch_db_slot[i].db_mysql)
-        { Info_new( __func__, LOG_ERR, domain, "Unable to init domain database pool %d", i );
+        { Info ( __func__, "database", domain->uuid, LOG_ERR, "Unable to init domain database pool %d", i );
           break;
         }
 
-       pthread_mutex_init( &domain->arch_db_slot[i].db_mutex, NULL );
        my_bool reconnect = 1;
        mysql_options( domain->arch_db_slot[i].db_mysql, MYSQL_OPT_RECONNECT, &reconnect );
        gint timeout = 1;
@@ -392,27 +368,21 @@
        mysql_options( domain->arch_db_slot[i].db_mysql, MYSQL_SET_CHARSET_NAME, (void *)"utf8" );
 
        if ( ! mysql_real_connect( domain->arch_db_slot[i].db_mysql, db_hostname, db_username, db_password, db_database, db_port, NULL, 0 ) )
-        { Info_new( __func__, LOG_ERR, domain, "Mysql_real_connect failed to connect to %s@%s:%d/%s for pool %d -> %s",
+        { Info ( __func__, "database", domain->uuid, LOG_ERR, "Mysql_real_connect failed to connect to %s@%s:%d/%s for pool %d -> %s",
                    db_username, db_hostname, db_port, db_database, i,
                    (char *) mysql_error(domain->arch_db_slot[i].db_mysql) );
           mysql_close( domain->arch_db_slot[i].db_mysql );
           domain->arch_db_slot[i].db_mysql = NULL;
           return (FALSE);
         }
-       else if (memcached_options && memcached_options_size) /* Si ok, préparation du cache */
-        { domain->arch_db_slot[i].db_cache = memcached ( memcached_options, memcached_options_size );
-          if (domain->arch_db_slot[i].db_cache)
-             { Info_new( __func__, LOG_NOTICE,  domain, "Slot '%d': Using DB Cache with options '%s'", i, memcached_options ); }
-          else Info_new( __func__, LOG_WARNING, domain, "slot '%d': Error, not using DB Cache (options '%s')", i, memcached_options );
-        }
      }
 
     if (!i)
-     { Info_new( __func__, LOG_ERR, domain, "Cannot load any DBArchPool for %s@%s:%d on %s", db_username, db_hostname, db_port, db_database );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot load any DBArchPool for %s@%s:%d on %s", db_username, db_hostname, db_port, db_database );
        return(FALSE);
      }
 
-    Info_new( __func__, LOG_INFO, domain, "%d Pools OK with %s@%s:%d on %s", i, db_username, db_hostname, db_port, db_database );
+    Info ( __func__, "database", domain->uuid, LOG_INFO, "%d Pools OK with %s@%s:%d on %s", i, db_username, db_hostname, db_port, db_database );
     return(TRUE);
   }
 
@@ -454,11 +424,11 @@
                   categorie, forme, extension, controle, default_mode, default_color );
        if (Json_has_member ( element, "modes" ))
         { DB_Write ( master, "DELETE FROM icons_modes WHERE forme='%s'", forme );
-          Json_node_foreach_array_element ( element, "modes", DB_Load_modes_for_icon, element );
+          Json_foreach_array_element ( element, "modes", DB_Load_modes_for_icon, element );
         }
-       Info_new( __func__, LOG_INFO, master, "Icon '%s:%s' control '%s' imported", categorie, forme, controle );
+       Info ( __func__, "database", "master", LOG_INFO, "Icon '%s:%s' control '%s' imported", categorie, forme, controle );
      }
-    else Info_new( __func__, LOG_ERR, master, "Error when importing icon '%s'", Json_get_string ( element, "forme" ) );
+    else Info ( __func__, "database", "master", LOG_ERR, "Error when importing icon '%s'", Json_get_string ( element, "forme" ) );
 
     g_free(categorie);
     g_free(forme);
@@ -486,7 +456,7 @@
 
     if (error)
      { gchar *uri = g_uri_to_string(soup_message_get_uri(soup_msg));
-       Info_new( __func__, LOG_ERR, NULL, "Unable to retrieve ICON INVENTORY on %s: error %s", icon_query, error->message );
+       Info ( __func__, "database", "master", LOG_ERR, "Unable to retrieve ICON INVENTORY on %s: error %s", icon_query, error->message );
        g_free(uri);
        g_error_free ( error );
      }
@@ -499,19 +469,19 @@
           JsonNode *ResponseNode = Json_get_from_string ( buffer_safe );
 
           if (!ResponseNode)
-           { Info_new( __func__, LOG_ERR, NULL, "Unable to retrieve ICON INVENTORY on %s: 'inventory.json' not json", icon_query ); }
+           { Info ( __func__, "database", "master", LOG_ERR, "Unable to retrieve ICON INVENTORY on %s: 'inventory.json' not json", icon_query ); }
           else if (!Json_has_member ( ResponseNode, "icons" ))
-           { Info_new( __func__, LOG_ERR, NULL, "Unable to retrieve ICON INVENTORY on %s: 'inventory.json' do not have 'icons' array", icon_query ); }
+           { Info ( __func__, "database", "master", LOG_ERR, "Unable to retrieve ICON INVENTORY on %s: 'inventory.json' do not have 'icons' array", icon_query ); }
           else
-           { Json_node_foreach_array_element ( ResponseNode, "icons", DB_Load_one_icon, NULL );
-             Info_new( __func__, LOG_NOTICE, NULL, "ICON INVENTORY loaded from %s", icon_query );
+           { Json_foreach_array_element ( ResponseNode, "icons", DB_Load_one_icon, NULL );
+             Info ( __func__, "database", "master", LOG_NOTICE, "ICON INVENTORY loaded from %s", icon_query );
              retour = TRUE;
            }
           g_free(buffer_safe);
-          json_node_unref ( ResponseNode );
+          Json_unref ( ResponseNode );
         }
      }
-    else Info_new( __func__, LOG_CRIT, NULL, "Unable to retrieve ICON INVENTORY on %s: error %s", icon_query, reason_phrase );
+    else Info ( __func__, "database", "master", LOG_CRIT, "Unable to retrieve ICON INVENTORY on %s: error %s", icon_query, reason_phrase );
     if (response) g_bytes_unref ( response );
     g_object_unref( soup_msg );
     soup_session_abort ( session );
@@ -542,13 +512,15 @@
                        "`browser_password` VARCHAR(128) NOT NULL DEFAULT 'passwd',"
                        "`archive_hot_retention` INT(11) NOT NULL DEFAULT 18,"
                        "`archive_cold_retention` INT(11) NOT NULL DEFAULT 2,"
-                       "`debug_dls` BOOLEAN NOT NULL DEFAULT 0,"
                        "`audio_tech_id` VARCHAR(32) NOT NULL DEFAULT 'AUDIO',"
                        "`git_repo_url` VARCHAR(256) NOT NULL DEFAULT '',"
                        "`git_repo_token` VARCHAR(128) NOT NULL DEFAULT '',"
                        "`mistral_api_key` VARCHAR(128) NOT NULL DEFAULT '',"
+                       "`ia_provider` VARCHAR(16) NOT NULL DEFAULT 'mistral',"
+                       "`ia_model` VARCHAR(64) NOT NULL DEFAULT '',"
                        "`image` MEDIUMTEXT NULL,"
-                       "`notif` VARCHAR(256) NOT NULL DEFAULT ''"
+                       "`notif_info` VARCHAR(256) NOT NULL DEFAULT '',"
+                       "`notif_warning` VARCHAR(256) NOT NULL DEFAULT ''"
                        ") ENGINE=InnoDB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
 
     DB_Write ( master, "CREATE TABLE IF NOT EXISTS `icons` ("
@@ -581,8 +553,6 @@
                        "`enable` BOOLEAN NOT NULL DEFAULT '0',"
                        "`free_sms_api_user` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                        "`free_sms_api_key` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-                       "`latitude` FLOAT NOT NULL DEFAULT 0,"
-                       "`longitude` FLOAT NOT NULL DEFAULT 0,"
                        "CONSTRAINT `fk_default_domain_uuid` FOREIGN KEY (`default_domain_uuid`) REFERENCES `domains` (`domain_uuid`) ON DELETE SET NULL ON UPDATE CASCADE"
                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
@@ -608,13 +578,23 @@
                        "CONSTRAINT `fk_users_grants_domain_uuid` FOREIGN KEY (`domain_uuid`) REFERENCES `domains` (`domain_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
+    DB_Write ( master, "CREATE TABLE IF NOT EXISTS `users_gps` ("
+                       "`user_gps_id` INT(11) NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+                       "`user_uuid` VARCHAR(37) NOT NULL,"
+                       "`latitude` FLOAT NOT NULL DEFAULT 0,"
+                       "`longitude` FLOAT NOT NULL DEFAULT 0,"
+                       "`date_time` DATETIME NOT NULL DEFAULT NOW(),"
+                       "CONSTRAINT `fk_users_gps_user_uuid` FOREIGN KEY (`user_uuid`) REFERENCES `users` (`user_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+                       ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci ;" );
+
     DB_Icons_Update();
 
-    JsonNode *RootNode = Json_node_create ();
+    JsonNode *RootNode = Json_create ();
     if (!RootNode) return(FALSE);
-    DB_Read ( master, RootNode, NULL, "SELECT * FROM database_version ORDER BY date DESC LIMIT 1" );
+    if (!DB_Read ( master, RootNode, NULL, "SELECT MAX(version) AS version FROM database_version" ))
+     { Json_unref(RootNode); return(FALSE); }
     gint version = Json_get_int ( RootNode, "version" );
-    json_node_unref(RootNode);
+    Json_unref(RootNode);
 
     if (version < 1)
      { DB_Write ( master, "ALTER TABLE domains ADD `description` VARCHAR(256) NOT NULL DEFAULT 'My domain' AFTER `email`" ); }
@@ -756,9 +736,41 @@
        DB_Write ( master, "ALTER TABLE users DROP `date_inhib`" );
      }
 
-    version = 35;
+    if (version < 36)
+     { DB_Write ( master, "ALTER TABLE domains CHANGE `notif` `notif_info` VARCHAR(256) NOT NULL DEFAULT ''" ); }
+
+    if (version < 37)
+     { DB_Write ( master, "ALTER TABLE domains ADD `notif_warning` VARCHAR(256) NOT NULL DEFAULT '' AFTER `notif_info`" ); }
+
+    if (version < 38)
+     { DB_Write ( master, "CREATE TABLE IF NOT EXISTS `users_gps` ("
+                          "`user_gps_id` INT(11) NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+                          "`user_uuid` VARCHAR(37) NOT NULL,"
+                          "`latitude` FLOAT NOT NULL DEFAULT 0,"
+                          "`longitude` FLOAT NOT NULL DEFAULT 0,"
+                          "`date_time` DATETIME NOT NULL DEFAULT NOW(),"
+                          "CONSTRAINT `fk_users_gps_user_uuid` FOREIGN KEY (`user_uuid`) REFERENCES `users` (`user_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci ;" );
+       DB_Write ( master, "ALTER TABLE `users` DROP `latitude`" );
+       DB_Write ( master, "ALTER TABLE `users` DROP `longitude`" );
+     }
+
+    if (version < 39)
+     { DB_Write ( master, "ALTER TABLE domains ADD `ia_provider` VARCHAR(16) NOT NULL DEFAULT 'mistral' AFTER `mistral_api_key`" );
+       DB_Write ( master, "ALTER TABLE domains ADD `ia_model` VARCHAR(64) NOT NULL DEFAULT '' AFTER `ia_provider`" );
+     }
+
+    if (version < 40)
+     { DB_Write ( master, "ALTER TABLE domains DROP COLUMN IF EXISTS `debug_dls`" ); }
+
+    if (version < 41)
+     { DB_Write ( master, "UPDATE domains SET ia_provider='mistral' WHERE ia_provider='github'" );
+       DB_Write ( master, "ALTER TABLE domains DROP COLUMN IF EXISTS `github_models_token`" );
+     }
+
+    version = 41;
     DB_Write ( master, "INSERT INTO database_version SET version='%d'", version );
-    Info_new( __func__, LOG_INFO, NULL, "Master Schema Updated to version '%d'", version );
+    Info ( __func__, "database", "master", LOG_INFO, "Master Schema Updated to version '%d'", version );
     return(TRUE);
   }
 /******************************************************************************************************************************/
@@ -768,59 +780,48 @@
 /******************************************************************************************************************************/
  static void SQL_Field_to_Json ( JsonNode *node, MYSQL_FIELD *field, gchar *chaine )
   { if ( field->type == MYSQL_TYPE_FLOAT || field->type==MYSQL_TYPE_DOUBLE )
-     { if (chaine) Json_node_add_double( node, field->name, atof(chaine) );
-              else Json_node_add_null  ( node, field->name );
+     { if (chaine) Json_add_double( node, field->name, atof(chaine) );
+              else Json_add_null  ( node, field->name );
      }
     else if ( field->type == MYSQL_TYPE_TINY )
-     { if (chaine) Json_node_add_bool ( node, field->name, atoi(chaine) );
-              else Json_node_add_null ( node, field->name );
+     { if (chaine) Json_add_bool ( node, field->name, atoi(chaine) );
+              else Json_add_null ( node, field->name );
      }
     else if ( IS_NUM(field->type) )
-     { if (chaine) Json_node_add_int  ( node, field->name, atoi(chaine) );
-              else Json_node_add_null ( node, field->name );
+     { if (chaine) Json_add_int  ( node, field->name, atoi(chaine) );
+              else Json_add_null ( node, field->name );
      }
     else
-     { Json_node_add_string( node, field->name, chaine ); }
+     { Json_add_string( node, field->name, chaine ); }
   }
 /******************************************************************************************************************************/
 /* DB_Read_query: Envoie une requete en parametre au serveur de base de données                                               */
 /* Entrée: le domain, le serveur de base de donnée, le json result, l'array, la requete formatée                              */
-/* Warning: le cache ne fonctionne que pour des resultats multiples                                                           */
+/* Warning: le cache est invalidé globalement par domaine via DB_Cache_invalidate, sinon par rétention                        */
 /******************************************************************************************************************************/
  static gboolean DB_Read_query ( struct DOMAIN *domain, gboolean is_arch, gint cache_retention,
                                  JsonNode *RootNode, gchar *array_name, gchar *requete )
   { gboolean retour = FALSE;
-
-    MYSQL *mysql;
-    gint i;
-    if (is_arch) i = DB_Arch_Pool_take ( domain );
-            else i = DB_Pool_take ( domain );
-    if (i == -1) { Info_new( __func__, LOG_ERR, domain, "DB FAILED: No pool available for '%s'", requete ); return(FALSE); }
-
-    if (is_arch) mysql = domain->arch_db_slot[i].db_mysql;
-            else mysql = domain->db_slot[i].db_mysql;
-    if (!mysql) { Info_new( __func__, LOG_ERR, domain, "DB FAILED: db_mysql==NULL for '%s'", requete ); goto end; }
+    gchar *cache_string = NULL;
 
     gchar nbr_array_name[80];
     if (array_name) g_snprintf(nbr_array_name, sizeof(nbr_array_name), "nbr_%s", array_name );
 
     struct timeval time_start, time_end;
     gettimeofday(&time_start, NULL);
-/*----------------------------------------------- Tentative de récupérer via le cache ----------------------------------------*/
-    guchar cache_key[2*SHA256_DIGEST_LENGTH+64];
-    gint cache_key_size;
-    if (cache_retention && domain->db_slot[i].db_cache)
-     { guchar cache_key_bin[SHA256_DIGEST_LENGTH], chaine[2*SHA256_DIGEST_LENGTH+1];
-       memcached_return_t hit;
-       SHA256( requete, strlen(requete), cache_key_bin );
-       for (gint cpt = 0; cpt < SHA256_DIGEST_LENGTH; cpt++)
-        { g_snprintf(chaine + (cpt * 2), 3, "%02X", cache_key_bin[cpt]); }
-       g_snprintf(cache_key, sizeof(cache_key), "%s:sha256:%s", Json_get_string ( domain->config, "domain_uuid" ), chaine );
-       cache_key_size = strlen(cache_key);
-       gchar *read_cache_string = memcached_get( domain->db_slot[i].db_cache, cache_key, cache_key_size, NULL, NULL, &hit );
-       if (hit == MEMCACHED_SUCCESS)
-        { JsonNode *ReadCacheNode = Json_get_from_string ( read_cache_string );
-          if (array_name)
+/*-------------------------------- Tentative de récupérer via le cache, sans réserver de slot SQL ---------------------------*/
+    gchar cache_key[MEMCACHE_KEY_SIZE];
+    gboolean use_cache = (cache_retention && MEMCACHE_Build_key ( domain, requete, cache_key, sizeof(cache_key) ));
+    if (use_cache)
+     { gchar *read_cache_string = MEMCACHE_Get ( domain, cache_key );
+       JsonNode *ReadCacheNode = (read_cache_string ? Json_get_from_string ( read_cache_string ) : NULL);
+       if (read_cache_string && !ReadCacheNode)
+        { g_atomic_int_inc ( &domain->cache_errors );
+          Info ( __func__, "database", domain->uuid, LOG_ERR, "DB CACHE Read Error -> invalid JSON for '%s'", requete );
+        }
+       g_free(read_cache_string);
+       if (ReadCacheNode)
+        { if (array_name)
            { Json_copy_member_into ( ReadCacheNode, array_name, RootNode );
              Json_copy_member_into ( ReadCacheNode, nbr_array_name, RootNode );
            }
@@ -834,57 +835,61 @@
              while (json_object_iter_next(&iter, &name, &value))
               { json_object_set_member(dest_obj, name, json_node_copy(value)); }
            }
-          json_node_unref ( ReadCacheNode );
-          g_free(read_cache_string);
+          Json_unref ( ReadCacheNode );
+          g_atomic_int_inc ( &domain->cache_hits );
           gettimeofday(&time_end, NULL);
-          Info_new( __func__, LOG_DEBUG, domain, "DB OK in %.3fms with CACHE: query='%s'",
+          Info ( __func__, "database", domain->uuid, LOG_DEBUG, "DB OK in %.3fms with CACHE: query='%s'",
                    (time_end.tv_sec - time_start.tv_sec) * 1000.0 + (time_end.tv_usec - time_start.tv_usec) / 1000.0,
                    requete );
-          retour = TRUE; goto end;
-       }
-      else if ( hit == MEMCACHED_NOTFOUND ) { /* Not an Error */ }
-      else { Info_new( __func__, LOG_ERR, domain, "DB CACHE Read Error -> '%s'",
-                       memcached_strerror( domain->db_slot[i].db_cache, hit ) );
-           }
-
+          return(TRUE);
+        }
      }
 /*--------------------------------- si pas de cache ou cache failed, on tente via SGBD ---------------------------------------*/
+    MYSQL *mysql;
+    gint i;
+    if (is_arch) i = DB_Arch_Pool_take ( domain );
+            else i = DB_Pool_take ( domain );
+    if (i == -1) { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: No pool available for '%s'", requete ); return(FALSE); }
+
+    if (is_arch) mysql = domain->arch_db_slot[i].db_mysql;
+            else mysql = domain->db_slot[i].db_mysql;
+    if (!mysql) { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED: db_mysql==NULL for '%s'", requete ); goto end; }
+
     if ( mysql_query ( mysql, requete ) )                                           /* Envoi de la requete au serveur de SGBD */
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED (%s) for '%s'", (char *)mysql_error(mysql), requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "DB FAILED (%s) for '%s'", (char *)mysql_error(mysql), requete );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", (char *)mysql_error(mysql) );
        if (array_name)
-        { Json_node_add_int  ( RootNode, nbr_array_name, 0 );
-          Json_node_add_array( RootNode, array_name );                            /* Ajoute un array vide en cas d'erreur SQL */
+        { Json_add_int  ( RootNode, nbr_array_name, 0 );
+          Json_add_array( RootNode, array_name );                            /* Ajoute un array vide en cas d'erreur SQL */
         }
        retour = FALSE; goto end;
      }
 
     MYSQL_RES *result = mysql_store_result ( mysql );
     if ( ! result )
-     { Info_new( __func__, LOG_WARNING, domain, "Store_result failed (%s)", (char *) mysql_error(mysql) );
+     { Info ( __func__, "database", domain->uuid, LOG_WARNING, "Store_result failed (%s)", (char *) mysql_error(mysql) );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", (char *)mysql_error(mysql) );
        retour = FALSE; goto end;
      }
 
 /*------------------------------------------- Préparation de la mise en cache ------------------------------------------------*/
     JsonNode *WriteCacheNode = NULL;
-    if (cache_retention && domain->db_slot[i].db_cache)
-     { WriteCacheNode = Json_node_create(); }
+    if (use_cache) WriteCacheNode = Json_create();
 
 /*---------------------------------------- Recopie dans les buffers de sortie ------------------------------------------------*/
     MYSQL_ROW row;
     if (array_name)
-     { Json_node_add_int ( RootNode, nbr_array_name, mysql_num_rows ( result ));
-       JsonArray *array = Json_node_add_array( RootNode, array_name );
-       while ( (row = mysql_fetch_row(result)) != NULL ) /* --------- Ajoute un element au tableau du RootNode ---------------*/
-        { JsonNode *element = Json_node_create();
+     { Json_add_int ( RootNode, nbr_array_name, mysql_num_rows ( result ));
+       JsonArray *array = Json_add_array( RootNode, array_name );
+       while ( (row = mysql_fetch_row(result)) != NULL )
+        { JsonNode *element = Json_create();
           for (gint cpt=0; cpt<mysql_num_fields(result); cpt++)
            { MYSQL_FIELD *field = mysql_fetch_field_direct(result, cpt);
              SQL_Field_to_Json ( element, field, row[cpt] );
            }
           Json_array_add_element ( array, element );
         }
-       if (cache_retention && domain->db_slot[i].db_cache)/*------------ Complétion du RootCache Node ------------------------*/
+       if (WriteCacheNode)/*------------------------------------------ Complétion du RootCache Node ------------------------*/
         { Json_copy_member_into ( RootNode, array_name, WriteCacheNode );
           Json_copy_member_into ( RootNode, nbr_array_name, WriteCacheNode );
         }
@@ -894,35 +899,30 @@
         { for (gint cpt=0; cpt<mysql_num_fields(result); cpt++)
            { MYSQL_FIELD *field = mysql_fetch_field_direct(result, cpt);
              SQL_Field_to_Json ( RootNode, field, row[cpt] );
-             if (cache_retention && domain->db_slot[i].db_cache)/*---------- Complétion du RootCache Node --------------------*/
+             if (WriteCacheNode)/*--------------------------------------- Complétion du RootCache Node --------------------*/
               { Json_copy_member_into ( RootNode, field->name, WriteCacheNode ); }
            }
         }
      }
     mysql_free_result( result );
 
-/*------------------------------------------------ Mise en cache -------------------------------------------------------------*/
-   if (cache_retention && domain->db_slot[i].db_cache)
-     { gchar *cache_string = Json_node_to_string ( WriteCacheNode );
-       if (cache_string)
-        { memcached_return_t stored = memcached_set( domain->db_slot[i].db_cache, cache_key, cache_key_size,
-                                                     cache_string, strlen(cache_string), cache_retention, 0);
-          if (stored != MEMCACHED_SUCCESS)
-           { Info_new( __func__, LOG_ERR, domain, "DB CACHE Write Error -> '%s'",
-                       memcached_strerror( domain->db_slot[i].db_cache, stored ) );
-           }
-          g_free(cache_string);
-        }
-       json_node_unref ( WriteCacheNode );
+    if (WriteCacheNode)
+     { cache_string = Json_to_string ( WriteCacheNode );
+       Json_unref ( WriteCacheNode );
      }
     gettimeofday(&time_end, NULL);
-    Info_new( __func__, LOG_DEBUG, domain, "DB OK in %.3fms: '%s'",
+    Info ( __func__, "database", domain->uuid, LOG_DEBUG, "DB OK in %.3fms: '%s'",
               (time_end.tv_sec - time_start.tv_sec) * 1000.0 + (time_end.tv_usec - time_start.tv_usec) / 1000.0,
               requete );
     retour = TRUE;
 end:
     if (is_arch) DB_Arch_Pool_unlock ( domain, i );
             else DB_Pool_unlock ( domain, i );
+/*------------------------------------- Mise en cache, après libération du slot SQL ------------------------------------------*/
+    if (cache_string)
+     { MEMCACHE_Set ( domain, cache_key, cache_string, cache_retention );
+       g_free(cache_string);
+     }
     return(retour);
   }
 /******************************************************************************************************************************/
@@ -933,14 +933,14 @@ end:
   { va_list ap;
 
     if (!domain)
-     { Info_new( __func__, LOG_ERR, domain, "Domain not found. Dropping." ); return(FALSE); }
+     { Info ( __func__, "database", NULL, LOG_ERR, "Domain not found. Dropping." ); return(FALSE); }
 
     va_start( ap, format );
     gsize taille = g_printf_string_upper_bound (format, ap);
     va_end ( ap );
     gchar *requete = g_try_malloc(taille+1);
     if (!requete)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: Memory Error for '%s'", format );
+     { Info ( __func__, "database", domain->uuid, LOG_ALERT, "DB FAILED: Memory Error for '%s'", format );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "Memory Error" );
        return(FALSE);
      }
@@ -961,14 +961,14 @@ end:
   { va_list ap;
 
     if (!domain)
-     { Info_new( __func__, LOG_ERR, domain, "Domain not found. Dropping." ); return(FALSE); }
+     { Info ( __func__, "database", NULL, LOG_ERR, "Domain not found. Dropping." ); return(FALSE); }
 
     va_start( ap, format );
     gsize taille = g_printf_string_upper_bound (format, ap);
     va_end ( ap );
     gchar *requete = g_try_malloc(taille+1);
     if (!requete)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: Memory Error for '%s'", format );
+     { Info ( __func__, "database", domain->uuid, LOG_ALERT, "DB FAILED: Memory Error for '%s'", format );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "Memory Error" );
        return(FALSE);
      }
@@ -988,12 +988,15 @@ end:
  gboolean DB_Arch_Read ( struct DOMAIN *domain, gint cache_retention, JsonNode *RootNode, gchar *array_name, gchar *format, ... )
   { va_list ap;
 
+    if (!domain)
+     { Info ( __func__, "database", NULL, LOG_ERR, "Domain not found. Dropping." ); return(FALSE); }
+
     va_start( ap, format );
     gsize taille = g_printf_string_upper_bound (format, ap);
     va_end ( ap );
     gchar *requete = g_try_malloc(taille+1);
     if (!requete)
-     { Info_new( __func__, LOG_ERR, domain, "DB FAILED: Memory Error for '%s'", requete );
+     { Info ( __func__, "database", domain->uuid, LOG_ALERT, "DB FAILED: Memory Error for '%s'", format );
        g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "Memory Error" );
        return(FALSE);
      }
@@ -1030,15 +1033,15 @@ end:
 /******************************************************************************************************************************/
  static void DB_Cleanup_thread ( struct DOMAIN *domain )
   { prctl(PR_SET_NAME, "W-CleanSQL", 0, 0, 0 );
-    Info_new( __func__, LOG_NOTICE, domain, "Starting DB_Cleanup_thread" );
+    Info ( __func__, "database", domain->uuid, LOG_NOTICE, "Starting DB_Cleanup_thread" );
     gint nbr_requetes_max = 100;
 
 encore:
-    JsonNode *RootNode = Json_node_create();
+    JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, "requetes", "SELECT * FROM cleanup ORDER BY cleanup_id ASC LIMIT %d", nbr_requetes_max );
     gint nbr_requetes = Json_get_int ( RootNode, "nbr_requetes" );
-    Json_node_foreach_array_element ( RootNode, "requetes", DB_Cleanup_handle_one_by_array, domain );
-    json_node_unref ( RootNode );
+    Json_foreach_array_element ( RootNode, "requetes", DB_Cleanup_handle_one_by_array, domain );
+    Json_unref ( RootNode );
 
     if ( nbr_requetes == nbr_requetes_max ) goto encore;
     domain->database_cleanup_TID = 0;
@@ -1056,7 +1059,7 @@ encore:
 
     if(domain->database_cleanup_TID == 0)
      { if ( pthread_create( &domain->database_cleanup_TID, NULL, (void *)DB_Cleanup_thread, domain ) )
-       { Info_new( __func__, LOG_ERR, domain, "Error while pthreading DB_Cleanup: %s", strerror(errno) ); }
+       { Info ( __func__, "database", domain->uuid, LOG_ERR, "Error while pthreading DB_Cleanup: %s", strerror(errno) ); }
      }
 
     return(FALSE); /* False = on continue */

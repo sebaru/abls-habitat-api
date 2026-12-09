@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* icons.c                      Gestion des agents dans l'API HTTP WebService                                           */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                16.02.2022 09:42:50 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                16.02.2022 09:42:50 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * icons.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -39,7 +39,8 @@
   { gboolean retour = FALSE;
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
-    retour = DB_Read ( DOMAIN_tree_get("master"), RootNode, "icons", "SELECT * FROM icons" );
+    retour = DB_Read_with_cache ( DOMAIN_tree_get("master"), DB_CACHE_TTL_STATIC, RootNode, "icons", "SELECT * FROM icons" );
+    if (!retour) { Info ( __func__, "icons", "master", LOG_ERR, "DB error while reading icons" ); }
     Http_Send_json_response ( msg, retour, NULL, RootNode );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

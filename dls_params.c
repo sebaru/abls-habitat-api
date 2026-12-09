@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* dls_ârams.c                      Gestion des parametres dls dans l'API HTTP WebService                                     */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                02.02.2025 12:15:53 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                02.02.2025 12:15:53 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * dls_params.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -98,13 +98,13 @@
  static void Dls_update_one_parameter ( JsonArray *array, guint index_, JsonNode *element, gpointer user_data )
   { gchar *acronyme = Json_get_string ( element, "acronyme" );
     if (!acronyme)
-     { Info_new( __func__, LOG_ERR, NULL, "acronyme is null. dropping." );
+     { Info ( __func__, "dls", "master", LOG_ERR, "acronyme is null. dropping." );
        return;
      }
 
     gchar *valeur = Json_get_string ( element, "valeur" );
     if (!valeur)
-     { Info_new( __func__, LOG_ERR, NULL, "valeur is null. dropping." );
+     { Info ( __func__, "dls", "master", LOG_ERR, "valeur is null. dropping." );
        return;
      }
 
@@ -121,46 +121,46 @@
  void Dls_Apply_params ( struct DOMAIN *domain, JsonNode *PluginNode )
   { if (!Json_has_member ( PluginNode, "tech_id" )) return;
     gchar *tech_id = Json_get_string( PluginNode, "tech_id" );
-    Info_new( __func__, LOG_INFO, domain, "'%s': Applying params", tech_id );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Applying params", tech_id );
 
     gchar target_string[128];
-    JsonNode *ParamsNode = Json_node_create();                                         /* Récupère tous les parameters du DLS */
+    JsonNode *ParamsNode = Json_create();                                         /* Récupère tous les parameters du DLS */
     DB_Read ( domain, ParamsNode, "params_value", "SELECT acronyme, valeur FROM dls_params WHERE tech_id='%s'", tech_id );
     JsonArray *params_value = Json_get_array ( ParamsNode, "params_value" );
 
-    JsonNode *param_this = Json_node_create();                                                  /* Ajout de $THIS Replacement */
-    Json_node_add_string ( param_this, "acronyme", "THIS" );
-    Json_node_add_string ( param_this, "valeur", tech_id );
+    JsonNode *param_this = Json_create();                                                  /* Ajout de $THIS Replacement */
+    Json_add_string ( param_this, "acronyme", "THIS" );
+    Json_add_string ( param_this, "valeur", tech_id );
     Json_array_add_element ( params_value, param_this );
 
-    JsonNode *param_tech_id = Json_node_create();                                                  /* Ajout de $THIS Replacement */
-    Json_node_add_string ( param_tech_id, "acronyme", "DLS_TECH_ID" );
-    Json_node_add_string ( param_tech_id, "valeur", tech_id );
+    JsonNode *param_tech_id = Json_create();                                                  /* Ajout de $THIS Replacement */
+    Json_add_string ( param_tech_id, "acronyme", "DLS_TECH_ID" );
+    Json_add_string ( param_tech_id, "valeur", tech_id );
     Json_array_add_element ( params_value, param_tech_id );
 
-    JsonNode *param_dls_id = Json_node_create();                                              /* Ajout de $DLS_ID Replacement */
-    Json_node_add_string ( param_dls_id, "acronyme", "DLS_ID" );
+    JsonNode *param_dls_id = Json_create();                                              /* Ajout de $DLS_ID Replacement */
+    Json_add_string ( param_dls_id, "acronyme", "DLS_ID" );
     g_snprintf ( target_string, sizeof(target_string), "%d", Json_get_int ( PluginNode, "dls_id" ) );
-    Json_node_add_string ( param_dls_id, "valeur", target_string );
+    Json_add_string ( param_dls_id, "valeur", target_string );
     Json_array_add_element ( params_value, param_dls_id );
 
-    JsonNode *param_page = Json_node_create();                                                  /* Ajout de $THIS Replacement */
-    Json_node_add_string ( param_page, "acronyme", "SYN_PAGE" );
-    Json_node_add_string ( param_page, "valeur", Json_get_string ( PluginNode, "page" ) );
+    JsonNode *param_page = Json_create();                                                  /* Ajout de $THIS Replacement */
+    Json_add_string ( param_page, "acronyme", "SYN_PAGE" );
+    Json_add_string ( param_page, "valeur", Json_get_string ( PluginNode, "page" ) );
     Json_array_add_element ( params_value, param_page );
 
-    JsonNode *param_syn_id = Json_node_create();                                              /* Ajout de $DLS_ID Replacement */
-    Json_node_add_string ( param_syn_id, "acronyme", "SYN_ID" );
+    JsonNode *param_syn_id = Json_create();                                              /* Ajout de $DLS_ID Replacement */
+    Json_add_string ( param_syn_id, "acronyme", "SYN_ID" );
     g_snprintf ( target_string, sizeof(target_string), "%d", Json_get_int ( PluginNode, "syn_id" ) );
-    Json_node_add_string ( param_syn_id, "valeur", target_string );
+    Json_add_string ( param_syn_id, "valeur", target_string );
     Json_array_add_element ( params_value, param_syn_id );
 
     GString *sourcecode_string = g_string_new ( Json_get_string ( PluginNode, "sourcecode" ) );     /* Apply all replacements */
-    Json_node_foreach_array_element ( ParamsNode, "params_value", Dls_update_one_parameter, sourcecode_string );
+    Json_foreach_array_element ( ParamsNode, "params_value", Dls_update_one_parameter, sourcecode_string );
     gchar *sourcecode_updated = g_string_free_and_steal ( sourcecode_string );
-    Json_node_add_string ( PluginNode, "sourcecode", sourcecode_updated );
+    Json_add_string ( PluginNode, "sourcecode", sourcecode_updated );
     g_free(sourcecode_updated);
-    Info_new( __func__, LOG_INFO, domain, "'%s': Parameters set", tech_id );
-    json_node_unref ( ParamsNode );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Parameters set", tech_id );
+    Json_unref ( ParamsNode );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

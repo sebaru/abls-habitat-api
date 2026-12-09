@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* domains.c                      Gestion des domains dans l'API HTTP WebService                                              */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                16.02.2022 09:42:50 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                16.02.2022 09:42:50 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * domains.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,7 +29,31 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 86
+ #define DOMAIN_DATABASE_VERSION 131
+
+/******************************************************************************************************************************/
+/* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
+/* Entree: le domaine                                                                                                          */
+/* Sortie: TRUE si la table existe ou a ete creee                                                                              */
+/******************************************************************************************************************************/
+ static gboolean DOMAIN_create_histo_bit ( struct DOMAIN *domain )
+  { return(DB_Arch_Write ( domain, "CREATE TABLE IF NOT EXISTS `histo_bit`("
+                                   "`tech_id` VARCHAR(32) NOT NULL,"
+                                   "`acronyme` VARCHAR(64) NOT NULL,"
+                                   "`date_time` DATETIME(2) NOT NULL,"
+                                   "`date_time_year`  INT GENERATED ALWAYS AS ( YEAR(`date_time`)    ) STORED, "
+                                   "`date_time_month` INT GENERATED ALWAYS AS ( MONTH(`date_time`)   ) STORED, "
+                                   "`date_time_week`  INT GENERATED ALWAYS AS ( WEEK(`date_time`, 1) ) STORED, "
+                                   "`date_time_day`   INT GENERATED ALWAYS AS ( DAY(`date_time`)     ) STORED, "
+                                   "`date_time_hour`  INT GENERATED ALWAYS AS ( HOUR(`date_time`)    ) STORED, "
+                                   "`date_time_min`   INT GENERATED ALWAYS AS ( MINUTE(`date_time`)  ) STORED, "
+                                   "`valeur` FLOAT NOT NULL,"
+                                   " UNIQUE `idx_tech_id_acronyme_date_time` (`tech_id`, `acronyme`, `date_time`),"
+                                   " INDEX `idx_group_by` (`tech_id`, `acronyme`, `date_time_year`, `date_time_month`, `date_time_day`, `date_time_hour`, `date_time_min`), "
+                                   " INDEX `idx_group_by_week` (`tech_id`, `acronyme`, `date_time_year`, `date_time_week`) "
+                                   ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci "
+                                   "PARTITION BY RANGE (TO_DAYS(`date_time`)) (PARTITION p_new VALUES LESS THAN MAXVALUE)" ));
+  }
 
 /******************************************************************************************************************************/
 /* DOMAIN_Comparer_tree_clef_for_bit: Compare deux clefs dans un tableau GTree                                                */
@@ -41,16 +65,119 @@
     if (!node2) return(1);
     gchar *tech_id_1 = Json_get_string ( node1, "tech_id" );
     gchar *tech_id_2 = Json_get_string ( node2, "tech_id" );
-    if (!tech_id_1) { Info_new( __func__, LOG_ERR, domain, "tech_id1 is NULL", __func__ ); return(-1); }
-    if (!tech_id_2) { Info_new( __func__, LOG_ERR, domain, "tech_id2 is NULL", __func__ ); return(1); }
+    if (!tech_id_1) { Info ( __func__, "domain", domain->uuid, LOG_ERR, "tech_id1 is NULL", __func__ ); return(-1); }
+    if (!tech_id_2) { Info ( __func__, "domain", domain->uuid, LOG_ERR, "tech_id2 is NULL", __func__ ); return(1); }
     gint result = strcasecmp ( tech_id_1, tech_id_2 );
     if (result) return(result);
     gchar *acronyme_1 = Json_get_string ( node1, "acronyme" );
     gchar *acronyme_2 = Json_get_string ( node2, "acronyme" );
-    if (!acronyme_1) { Info_new( __func__, LOG_ERR, domain, "acronyme1 is NULL", __func__ ); return(-1); }
-    if (!acronyme_2) { Info_new( __func__, LOG_ERR, domain, "acronyme2 is NULL", __func__ ); return(1); }
+    if (!acronyme_1) { Info ( __func__, "domain", domain->uuid, LOG_ERR, "acronyme1 is NULL", __func__ ); return(-1); }
+    if (!acronyme_2) { Info ( __func__, "domain", domain->uuid, LOG_ERR, "acronyme2 is NULL", __func__ ); return(1); }
     return( strcasecmp ( acronyme_1, acronyme_2 ) );
   }
+/******************************************************************************************************************************/
+/* DOMAIN_key_exists: Teste l'existence d'un index ou d'une clef étrangère sur une table du domaine                           */
+/* Entrée: le domaine, la table, le nom, TRUE pour une clef étrangère                                                         */
+/* Sortie: TRUE si existe                                                                                                     */
+/******************************************************************************************************************************/
+ static gboolean DOMAIN_key_exists ( struct DOMAIN *domain, gchar *table, gchar *name, gboolean is_fk )
+  { JsonNode *RootNode = Json_create();
+    if (is_fk)
+         DB_Read ( domain, RootNode, NULL, "SELECT COUNT(*) AS nbr FROM information_schema.REFERENTIAL_CONSTRAINTS "
+                                           "WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='%s' AND CONSTRAINT_NAME='%s'", table, name );
+    else DB_Read ( domain, RootNode, NULL, "SELECT COUNT(*) AS nbr FROM information_schema.STATISTICS "
+                                           "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='%s' AND INDEX_NAME='%s'", table, name );
+    gboolean retour = (Json_get_int ( RootNode, "nbr" ) > 0);
+    Json_unref ( RootNode );
+    return(retour);
+  }
+/******************************************************************************************************************************/
+/* DOMAIN_normalize_keys: Renomme les clefs uniques en uk_<table>_<colonnes> et étrangères en fk_<table>_<colonnes>           */
+/* Entrée: le domaine                                                                                                         */
+/* Sortie: néant                                                                                                              */
+/******************************************************************************************************************************/
+ static void DOMAIN_normalize_keys ( struct DOMAIN *domain )
+  { JsonNode *RootNode = Json_create();
+    DB_Read ( domain, RootNode, "uniques",
+              "SELECT TABLE_NAME AS table_name, INDEX_NAME AS old_name, "
+              "LOWER(CONCAT('uk_', TABLE_NAME, '_', GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR '_'))) AS new_name "
+              "FROM information_schema.STATISTICS "
+              "WHERE TABLE_SCHEMA=DATABASE() AND NON_UNIQUE=0 AND INDEX_NAME<>'PRIMARY' "
+              "GROUP BY TABLE_NAME, INDEX_NAME HAVING BINARY old_name<>new_name ORDER BY table_name, old_name" );
+    GList *Uniques = json_array_get_elements ( Json_get_array ( RootNode, "uniques" ) );
+    for (GList *uniques = Uniques; uniques; uniques = g_list_next(uniques))
+     { JsonNode *element = uniques->data;
+       gchar *table    = Json_get_string ( element, "table_name" );
+       gchar *old_name = Json_get_string ( element, "old_name" );
+       gchar *new_name = Json_get_string ( element, "new_name" );
+       if (strlen(new_name) > 64)
+        { Info ( __func__, "domain", domain->uuid, LOG_WARNING, "%s.%s: '%s' too long, not renamed", table, old_name, new_name ); continue; }
+       if (!g_ascii_strcasecmp ( old_name, new_name ))                                  /* Différence de casse uniquement */
+        { DB_Write ( domain, "ALTER TABLE `%s` RENAME INDEX `%s` TO `%s_tmp`", table, old_name, new_name );
+          DB_Write ( domain, "ALTER TABLE `%s` RENAME INDEX `%s_tmp` TO `%s`", table, new_name, new_name );
+        }
+       else if (DOMAIN_key_exists ( domain, table, new_name, FALSE ))                         /* Doublon sur mêmes colonnes */
+            DB_Write ( domain, "ALTER TABLE `%s` DROP INDEX `%s`", table, old_name );
+       else DB_Write ( domain, "ALTER TABLE `%s` RENAME INDEX `%s` TO `%s`", table, old_name, new_name );
+     }
+    g_list_free(Uniques);
+
+    DB_Read ( domain, RootNode, "foreign_keys",
+              "SELECT k.TABLE_NAME AS table_name, k.CONSTRAINT_NAME AS old_name, "
+              "LOWER(CONCAT('fk_', k.TABLE_NAME, '_', GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION SEPARATOR '_'))) AS new_name, "
+              "GROUP_CONCAT(CONCAT('`', k.COLUMN_NAME, '`') ORDER BY k.ORDINAL_POSITION) AS cols, "
+              "k.REFERENCED_TABLE_NAME AS ref_table, "
+              "GROUP_CONCAT(CONCAT('`', k.REFERENCED_COLUMN_NAME, '`') ORDER BY k.ORDINAL_POSITION) AS ref_cols, "
+              "r.DELETE_RULE AS delete_rule, r.UPDATE_RULE AS update_rule "
+              "FROM information_schema.KEY_COLUMN_USAGE AS k "
+              "INNER JOIN information_schema.REFERENTIAL_CONSTRAINTS AS r "
+              "ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.TABLE_NAME=k.TABLE_NAME AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME "
+              "WHERE k.TABLE_SCHEMA=DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL "
+              "GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.REFERENCED_TABLE_NAME, r.DELETE_RULE, r.UPDATE_RULE "
+              "HAVING BINARY old_name<>new_name ORDER BY table_name, old_name" );
+    GList *Fks = json_array_get_elements ( Json_get_array ( RootNode, "foreign_keys" ) );
+    for (GList *fks = Fks; fks; fks = g_list_next(fks))
+     { JsonNode *element = fks->data;
+       gchar *table    = Json_get_string ( element, "table_name" );
+       gchar *old_name = Json_get_string ( element, "old_name" );
+       gchar *new_name = Json_get_string ( element, "new_name" );
+       if (strlen(new_name) > 64)
+        { Info ( __func__, "domain", domain->uuid, LOG_WARNING, "%s.%s: '%s' too long, not renamed", table, old_name, new_name ); continue; }
+       if (g_ascii_strcasecmp ( old_name, new_name ) && DOMAIN_key_exists ( domain, table, new_name, TRUE ))
+        { DB_Write ( domain, "ALTER TABLE `%s` DROP FOREIGN KEY `%s`", table, old_name );   /* Doublon sur mêmes colonnes */
+          continue;
+        }
+       DB_Write ( domain, "ALTER TABLE `%s` DROP FOREIGN KEY `%s`, ADD CONSTRAINT `%s` FOREIGN KEY (%s) REFERENCES `%s` (%s) "
+                          "ON DELETE %s ON UPDATE %s",
+                  table, old_name, new_name, Json_get_string ( element, "cols" ),
+                  Json_get_string ( element, "ref_table" ), Json_get_string ( element, "ref_cols" ),
+                  Json_get_string ( element, "delete_rule" ), Json_get_string ( element, "update_rule" ) );
+                                                       /* L'index implicite garde l'ancien nom de la FK, on l'aligne */
+       if (g_ascii_strcasecmp ( old_name, new_name ) && DOMAIN_key_exists ( domain, table, old_name, FALSE ) &&
+           !DOMAIN_key_exists ( domain, table, new_name, FALSE ))
+        { DB_Write ( domain, "ALTER TABLE `%s` RENAME INDEX `%s` TO `%s`", table, old_name, new_name ); }
+     }
+    g_list_free(Fks);
+    Json_unref ( RootNode );
+  }
+/******************************************************************************************************************************/
+/* DOMAIN_seed_log_facilities: Complete le catalogue des facilities sans modifier les entrees existantes                      */
+/* Entree: le domaine                                                                                                         */
+/* Sortie: TRUE si l'insertion reussit, FALSE en cas d'erreur                                                                 */
+/******************************************************************************************************************************/
+ static gboolean DOMAIN_seed_log_facilities ( struct DOMAIN *domain )
+  { return DB_Write ( domain,
+                      "INSERT IGNORE INTO `log_facilities` (`log_facility`) VALUES "
+                      "('agent'),('alexa'),('api_config'),('archive'),('audio'),('audit'),('auth'),"
+                      "('camera'),('config'),('database'),('distrib'),('dls'),('dls_monitor'),"
+                      "('domain'),('gpio'),('gpiod'),('histo'),('http'),('icons'),('imsg'),"
+                      "('json'),('local_config'),('log'),('logguer'),('mail'),('mapping'),"
+                      "('meteo'),('mnemo'),('modbus'),('monitor'),('mqtt'),('mqtt_api'),"
+                      "('mqtt_local'),('phidget'),('plugin'),('run'),('server'),('shelly'),"
+                      "('signal'),('sms'),('synoptique'),('tableau'),('teleinfoedf'),"
+                      "('ups'),('user'),('visuel')" );
+  }
+
 /******************************************************************************************************************************/
 /* DOMAIN_create_domainDB: Création du schéma de base de données pour le domein_uuid en parametre                             */
 /* Entrée: UUID                                                                                                               */
@@ -59,216 +186,258 @@
  static void DOMAIN_create_domainDB ( struct DOMAIN *domain )
   { if (!domain) return;
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
-    Info_new( __func__, LOG_INFO, domain, "Creating Schema for '%s'", domain_uuid );
-    DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `agents` ("
-               "`agent_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
-               "`agent_uuid` VARCHAR(37) UNIQUE NOT NULL,"
-               "`agent_hostname` VARCHAR(64) NOT NULL,"
-               "`headless` BOOLEAN NOT NULL DEFAULT '1',"
-               "`is_master` BOOLEAN NOT NULL DEFAULT 0,"
-               "`log_msrv` BOOLEAN NOT NULL DEFAULT 0,"
-               "`log_bus` BOOLEAN NOT NULL DEFAULT 0,"
-               "`log_dls` BOOLEAN NOT NULL DEFAULT 0,"
-               "`log_level` INT(11) NOT NULL DEFAULT 6,"
-               "`start_time` DATETIME DEFAULT NOW(),"
-               "`install_time` DATETIME DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME DEFAULT NOW(),"
-               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
-               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
-               "`branche` VARCHAR(32) NOT NULL DEFAULT 'none'"
-               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=1;" );
+    Info ( __func__, "domain", domain->uuid, LOG_INFO, "Creating Schema for '%s'", domain_uuid );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `teleinfoedf` ("
-               "`teleinfoedf_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "CREATE TABLE IF NOT EXISTS `agent_server` ("
+               "`server_uuid` VARCHAR(37) PRIMARY KEY NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_tech_id` VARCHAR(64) NOT NULL,"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
                "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "`is_master` BOOLEAN NOT NULL DEFAULT 0,"
+               "UNIQUE `uk_agent_server_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci;" );
+
+    DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `log_facilities` ("
+               "`log_facility_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`log_facility` VARCHAR(64) COLLATE utf8_unicode_ci UNIQUE NOT NULL"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=10000;" );
+    DOMAIN_seed_log_facilities ( domain );
+
+    DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `agent_log_facilities` ("
+               "`agent_log_facility_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`agent_tech_id` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+               "`log_facility_id` INT(11) NOT NULL,"
+               "UNIQUE (`agent_tech_id`, `log_facility_id`),"
+               "CONSTRAINT `fk_agent_log_facilities_log_facility_id` FOREIGN KEY (`log_facility_id`) REFERENCES `log_facilities` (`log_facility_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=10000;" );
+
+    DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `agent_teleinfoedf` ("
+               "`teleinfoedf_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+               "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My Teleinfo EDF',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`port` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`standard` BOOLEAN NOT NULL DEFAULT '0',"
-               "CONSTRAINT `fk_teleinfoedf_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_teleinfoedf_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `ups` ("
+               "CREATE TABLE IF NOT EXISTS `agent_ups` ("
                "`ups_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My UPS',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`host` VARCHAR(32) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL,"
                "`name` VARCHAR(32) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL,"
                "`admin_username` VARCHAR(32) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL,"
                "`admin_password` VARCHAR(32) CHARACTER SET utf8 COLLATE utf8_unicode_ci NOT NULL,"
-               "CONSTRAINT `fk_ups_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_ups_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=1 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `meteo` ("
+               "CREATE TABLE IF NOT EXISTS `agent_meteo` ("
                "`meteo_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My Meteo',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`token` VARCHAR(65) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`code_insee` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
-               "CONSTRAINT `fk_meteo_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_meteo_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `modbus` ("
+               "CREATE TABLE IF NOT EXISTS `agent_modbus` ("
                "`modbus_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My WAGO',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`hostname` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`watchdog` INT(11) NOT NULL DEFAULT 50,"
-               "`max_request_par_sec` INT(11) NOT NULL DEFAULT 50,"
-               "CONSTRAINT `fk_modbus_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_modbus_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `modbus_DI` ("
+               "CREATE TABLE IF NOT EXISTS `agent_modbus_DI` ("
                "`modbus_di_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`num` INT(11) NOT NULL DEFAULT 0,"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
                "`borne` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`ed` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`flip` BOOLEAN NOT NULL DEFAULT 0,"
                "`archivage` INT(11) NOT NULL DEFAULT 36000,"
-               "UNIQUE (thread_tech_id, thread_acronyme),"
-               "CONSTRAINT `fk_modbus_di_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `modbus` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "UNIQUE `uk_agent_modbus_di_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`),"
+               "CONSTRAINT `fk_agent_modbus_di_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `modbus_DO` ("
+               "CREATE TABLE IF NOT EXISTS `agent_modbus_DO` ("
                "`modbus_do_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`num` INT(11) NOT NULL DEFAULT 0,"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
                "`borne` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`ed` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`sd` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT 36000,"
-               "UNIQUE (thread_tech_id, thread_acronyme),"
-               "CONSTRAINT `fk_modbus_do_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `modbus` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "UNIQUE `uk_agent_modbus_do_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`),"
+               "CONSTRAINT `fk_agent_modbus_do_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `modbus_AI` ("
+               "CREATE TABLE IF NOT EXISTS `agent_modbus_AI` ("
                "`modbus_ai_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`num` INT(11) NOT NULL DEFAULT 0,"
                "`type_borne` INT(11) NOT NULL DEFAULT 0,"
                "`min` FLOAT NOT NULL DEFAULT 0,"
                "`max` FLOAT NOT NULL DEFAULT 100,"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
                "`borne` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`ed` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`ea` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`unite` VARCHAR(32) NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
-               "UNIQUE (thread_tech_id, thread_acronyme),"
-               "CONSTRAINT `fk_modbus_ai_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `modbus` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "UNIQUE `uk_agent_modbus_ai_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`),"
+               "CONSTRAINT `fk_agent_modbus_ai_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `modbus_AO` ("
+               "CREATE TABLE IF NOT EXISTS `agent_modbus_AO` ("
                "`modbus_ao_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`num` INT(11) NOT NULL DEFAULT 0,"
                "`type_borne` INT(11) NOT NULL DEFAULT 0,"
                "`min` FLOAT NOT NULL DEFAULT 0,"
                "`max` FLOAT NOT NULL DEFAULT 100,"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
                "`borne` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`ed` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`sa` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`unite` VARCHAR(32) NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
-               "UNIQUE (thread_tech_id, thread_acronyme),"
-               "CONSTRAINT `fk_modbus_ao_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `modbus` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "UNIQUE `uk_agent_modbus_ao_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`),"
+               "CONSTRAINT `fk_agent_modbus_ao_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `shelly` ("
+               "CREATE TABLE IF NOT EXISTS `agent_shelly` ("
                "`shelly_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
-               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My new shelly',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
-               "`string_id` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'My new shelly',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "`string_id` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`hostname` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
-               "CONSTRAINT `fk_shelly_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_shelly_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `smsg` ("
-               "`smsg_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "CREATE TABLE IF NOT EXISTS `agent_sms` ("
+               "`sms_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`ovh_service_name` VARCHAR(16) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`ovh_application_key` VARCHAR(33) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`ovh_application_secret` VARCHAR(33) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`ovh_consumer_key` VARCHAR(33) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
-               "CONSTRAINT `fk_smsg_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_sms_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
 /*--------------------------------------------------------- Audio ------------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `audio` ("
+               "CREATE TABLE IF NOT EXISTS `agent_audio` ("
                "`audio_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`language` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'fr',"
                "`device` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
                "`volume` INT(11) NOT NULL DEFAULT '100',"
-               "CONSTRAINT `fk_audio_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_audio_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `audio_zones` ("
+               "CREATE TABLE IF NOT EXISTS `agent_audio_zones` ("
                "`audio_zone_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
                "`audio_zone_name` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL,"
@@ -276,133 +445,148 @@
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "INSERT IGNORE INTO `audio_zones` (`audio_zone_id`, `audio_zone_name`, `description` ) VALUES "
+               "INSERT IGNORE INTO `agent_audio_zones` (`audio_zone_id`, `audio_zone_name`, `description` ) VALUES "
                "(1, 'ZD_NONE', 'Par défaut, zone sans aucune diffusion');");
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `audio_zone_map` ("
+               "CREATE TABLE IF NOT EXISTS `agent_audio_zone_map` ("
                "`audio_zone_map_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
                "`audio_zone_id` int(11) NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL,"
-               "UNIQUE `uk_audio_zone_id_thread_tech_id` (`audio_zone_id`, `thread_tech_id`) "
-               "CONSTRAINT `fk_audio_zone_map_audio_zone_id`  FOREIGN KEY (`audio_zone_id`)  REFERENCES `audio_zones` (`audio_zone_id`)  ON DELETE CASCADE ON UPDATE CASCADE,"
-               "CONSTRAINT `fk_audio_zone_map_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `audio`       (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL,"
+               "UNIQUE `uk_agent_audio_zone_map_audio_zone_id_agent_tech_id` (`audio_zone_id`, `agent_tech_id`),"
+               "CONSTRAINT `fk_agent_audio_zone_map_audio_zone_id`  FOREIGN KEY (`audio_zone_id`)  REFERENCES `agent_audio_zones` (`audio_zone_id`)  ON DELETE CASCADE ON UPDATE CASCADE,"
+               "CONSTRAINT `fk_agent_audio_zone_map_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_audio`       (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
 /*----------------------------------------------------------- Radio ----------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `radio` ("
+               "CREATE TABLE IF NOT EXISTS `agent_radio` ("
                "`radio_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
                "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
                "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
                "`debug` BOOLEAN NOT NULL DEFAULT 0,"
-               "CONSTRAINT `fk_radio_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_radio_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
 /*------------------------------------------------- DMX ----------------------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `dmx` ("
+               "CREATE TABLE IF NOT EXISTS `agent_dmx` ("
                "`dmx_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
                "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
                "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
                "`debug` BOOLEAN NOT NULL DEFAULT 0,"
                "`device` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT', "
-               "CONSTRAINT `fk_dmx_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_dmx_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
-/*------------------------------------------------- IMSGS --------------------------------------------------------------------*/
+/*------------------------------------------------- IMSG ---------------------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `imsgs` ("
-               "`imsgs_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "CREATE TABLE IF NOT EXISTS `agent_imsg` ("
+               "`imsg_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
-               "`jabberid` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
-               "`password` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
-               "CONSTRAINT `fk_imsgs_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "`jabber_id` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
+               "`jabber_password` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
+               "CONSTRAINT `fk_agent_imsg_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
 /*------------------------------------------------- GPIOD --------------------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `gpiod` ("
+               "CREATE TABLE IF NOT EXISTS `agent_gpiod` ("
                "`gpiod_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
-               "UNIQUE (agent_uuid, thread_tech_id),"
-               "CONSTRAINT `fk_gpiod_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "UNIQUE `uk_agent_gpiod_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`),"
+               "CONSTRAINT `fk_agent_gpiod_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `gpiod_IO` ("
+               "CREATE TABLE IF NOT EXISTS `agent_gpiod_IO` ("
                "`gpiod_io_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`num` INT(11) NOT NULL DEFAULT '0',"
                "`mode_inout` INT(11) NOT NULL DEFAULT '0',"
                "`mode_activelow` BOOLEAN NOT NULL DEFAULT '0',"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
-               "UNIQUE (thread_tech_id, thread_acronyme),"
-               "CONSTRAINT `fk_gpiod_io_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `gpiod` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
+               "UNIQUE `uk_agent_gpiod_io_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`),"
+               "CONSTRAINT `fk_agent_gpiod_io_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_gpiod` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
 /*------------------------------------------------- Phidget ------------------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `phidget` ("
+               "CREATE TABLE IF NOT EXISTS `agent_phidget` ("
                "`phidget_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
-               "`mqtt_connected` BOOLEAN NOT NULL DEFAULT 0,"
-               "`agent_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
-               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
                "`enable` BOOLEAN NOT NULL DEFAULT '1',"
-               "`debug` BOOLEAN NOT NULL DEFAULT 0,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
                "`hostname` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
                "`password` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`serial` INT(11) UNIQUE NOT NULL DEFAULT '0',"
-               "CONSTRAINT `fk_phidget_agent_uuid` FOREIGN KEY (`agent_uuid`) REFERENCES `agents` (`agent_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "CONSTRAINT `fk_agent_phidget_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
     DB_Write ( domain,
-               "CREATE TABLE IF NOT EXISTS `phidget_IO` ("
+               "CREATE TABLE IF NOT EXISTS `agent_phidget_IO` ("
                "`phidget_io_id` int(11) PRIMARY KEY AUTO_INCREMENT,"
                "`date_create` datetime NOT NULL DEFAULT NOW(),"
-               "`thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`thread_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`classe` VARCHAR(8) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`port` int(11) NOT NULL,"
                "`capteur` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`libelle` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) NOT NULL DEFAULT '',"
+               "`unite` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`intervalle` INT(11) NOT NULL DEFAULT 5000,"
                "`archivage` INT(11) NOT NULL DEFAULT 36000,"
-               "UNIQUE (thread_tech_id, port),"
-               "CONSTRAINT `fk_phidget_io_thread_tech_id` FOREIGN KEY (`thread_tech_id`) REFERENCES `phidget` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               "UNIQUE (agent_tech_id, port),"
+               "CONSTRAINT `fk_agent_phidget_io_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `agent_phidget` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
-/*------------------------------------------------- D.L.S --------------------------------------------------------------------*/
+/*------------------------------------------------ SYNS ----------------------------------------------------------------------*/
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `syns` ("
                "`syn_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
@@ -430,8 +614,10 @@
 
     DB_Write ( domain,
                "INSERT IGNORE INTO `syns` (`syn_id`, `parent_id`, `libelle`, `page`, `image`, `access_level` ) VALUES "
-               "(1, 1, 'Accueil', 'HOME', 'syn_maison.png', 0)");
+               "(1, 1, 'Accueil', 'HOME', 'syn_maison.png', 0),"
+               "(2, 1, 'Système', 'SYSTEM', 'syn_parametres.png', 5)");
 
+/*------------------------------------------------ D.L.S ---------------------------------------------------------------------*/
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `dls` ("
                "`dls_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
@@ -485,13 +671,13 @@
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `mappings` ("
                "`mapping_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
-               "`thread_tech_id` VARCHAR(32) NOT NULL,"
-               "`thread_acronyme` VARCHAR(64) NOT NULL,"
+               "`agent_tech_id` VARCHAR(32) NOT NULL,"
+               "`agent_acronyme` VARCHAR(64) NOT NULL,"
                "`tech_id` VARCHAR(32) NULL DEFAULT NULL,"
                "`acronyme` VARCHAR(64) NULL DEFAULT NULL,"
-               "UNIQUE (`thread_tech_id`,`thread_acronyme`),"
+               "UNIQUE `uk_mappings_agent_tech_id_agent_acronyme` (`agent_tech_id`,`agent_acronyme`),"
                "UNIQUE (`tech_id`,`acronyme`),"
-               "UNIQUE (`thread_tech_id`,`thread_acronyme`,`tech_id`,`acronyme`)"
+               "UNIQUE `uk_mappings_agent_tech_id_agent_acronyme_tech_id_acronyme` (`agent_tech_id`,`agent_acronyme`,`tech_id`,`acronyme`)"
                ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=1;");
 
     DB_Write ( domain,
@@ -502,8 +688,9 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 0,"
                "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`etat` BOOLEAN NOT NULL DEFAULT '0',"
-               "`archivage` INT(11) NOT NULL DEFAULT '864000'",
+               "`archivage` INT(11) NOT NULL DEFAULT '864000',"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_di_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
@@ -518,7 +705,8 @@
                "`etat` BOOLEAN NOT NULL DEFAULT '0',"
                "`mono` BOOLEAN NOT NULL DEFAULT '0',"
                "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
-               "`archivage` INT(11) NOT NULL DEFAULT '864000'",
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`archivage` INT(11) NOT NULL DEFAULT '864000',"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_do_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
@@ -531,6 +719,7 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 1,"
                "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`valeur` FLOAT NOT NULL DEFAULT '0',"
                "`unite` VARCHAR(32) NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
@@ -547,6 +736,7 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 1,"
                "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`valeur` FLOAT NOT NULL DEFAULT '0',"
                "`unite` VARCHAR(32) NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
@@ -589,6 +779,9 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 1,"
                "`libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`restant` INT(11) NOT NULL DEFAULT 0,"
+               "`etat` BOOLEAN NOT NULL DEFAULT 0,"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_watchdog_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
@@ -596,11 +789,13 @@
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `mnemos_CI` ("
                "`mnemo_ci_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`deletable` BOOLEAN NOT NULL DEFAULT '1',"
                "`tech_id` varchar(32) COLLATE utf8_unicode_ci NOT NULL,"
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 1,"
                "`etat` BOOLEAN NOT NULL DEFAULT '0',"
                "`libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`valeur` INT(11) NOT NULL DEFAULT '0',"
                "`unite` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'fois',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
@@ -642,6 +837,7 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 1,"
                "`libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_horloge_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
@@ -673,8 +869,6 @@
                "`valeur` FLOAT NOT NULL DEFAULT '0',"
                "`unite` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`archivage` INT(11) NOT NULL DEFAULT '36000',"
-               "`map_question_vocale` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
-               "`map_reponse_vocale` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'aucun',"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_registre_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
@@ -821,9 +1015,10 @@
                "`audio_zone_by_dls` VARCHAR(32) NOT NULL DEFAULT '',"
                "`audio_libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "`etat` BOOLEAN NOT NULL DEFAULT '0',"
+               "`libelle_converted` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
                "UNIQUE(`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_msgs_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE,"
-               "CONSTRAINT `fk_msgs_audio_zone_name` FOREIGN KEY (`audio_zone_name`) REFERENCES `audio_zone` (`name`) ON DELETE SET DEFAULT ON UPDATE CASCADE"
+               "CONSTRAINT `fk_msgs_audio_zone_name` FOREIGN KEY (`audio_zone_name`) REFERENCES `agent_audio_zones` (`audio_zone_name`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=InnoDB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000;");
 
     DB_Write ( domain,
@@ -841,6 +1036,7 @@
                "`libelle` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL,"
                "KEY (`date_create`), "
                "KEY (`date_fin`), "
+               "FULLTEXT KEY `search_ftx` (`tech_id`,`acronyme`,`libelle`,`syn_page`,`dls_shortname`,`nom_ack`), "
                "UNIQUE (`date_create`,`tech_id`,`acronyme`) "
                ") ENGINE=INNODB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000;");
 
@@ -849,6 +1045,7 @@
                "CREATE TABLE IF NOT EXISTS `audit_log` ("
                "`audit_log_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
                "`username` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+               "`access_level` INT(11) NOT NULL DEFAULT '0',"
                "`classe` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL,"
                "`message` VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL,"
                "`date` DATETIME NOT NULL DEFAULT NOW(),"
@@ -863,25 +1060,52 @@
                        "`requete` VARCHAR(256) NOT NULL"
                        ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
 
-    DB_Arch_Write ( domain, "CREATE TABLE IF NOT EXISTS `histo_bit`("
-                            "`tech_id` VARCHAR(32) NOT NULL,"
-                            "`acronyme` VARCHAR(64) NOT NULL,"
-                            "`date_time` DATETIME(2) NOT NULL,"
-                            "`date_time_year`  INT GENERATED ALWAYS AS ( YEAR(`date_time`)    ) STORED, "
-                            "`date_time_month` INT GENERATED ALWAYS AS ( MONTH(`date_time`)   ) STORED, "
-                            "`date_time_week`  INT GENERATED ALWAYS AS ( WEEK(`date_time`, 1) ) STORED, "
-                            "`date_time_day`   INT GENERATED ALWAYS AS ( DAY(`date_time`)     ) STORED, "
-                            "`date_time_hour`  INT GENERATED ALWAYS AS ( HOUR(`date_time`)    ) STORED, "
-                            "`date_time_min`   INT GENERATED ALWAYS AS ( MINUTE(`date_time`)  ) STORED, "
-                            "`valeur` FLOAT NOT NULL,"
-                            " UNIQUE `idx_tech_id_acronyme_date_time` (`tech_id`, `acronyme`, `date_time`),"
-                            " INDEX `idx_group_by` (`tech_id`, `acronyme`, `date_time_year`, `date_time_month`, `date_time_day`, `date_time_hour`, `date_time_min`), "
-                            " INDEX `idx_group_by_week` (`tech_id`, `acronyme`, `date_time_year`, `date_time_week`) "
-                            ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci "
-                            "PARTITION BY RANGE (TO_DAYS(`date_time`)) (PARTITION p_new VALUES LESS THAN MAXVALUE)" );
+    DB_Write ( domain,
+                       "CREATE TABLE IF NOT EXISTS `cameras` ("
+                       "`camera_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                       "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                       "`name` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'NewCamera',"
+                       "`access_level` INT(11) NOT NULL DEFAULT '0',"
+                       "`enable` BOOLEAN NOT NULL DEFAULT '1',"
+                       "UNIQUE KEY `uk_cameras_name` (`name`)"
+                       ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
-    DB_Write ( DOMAIN_tree_get ("master"), "UPDATE domains SET db_version = %d WHERE domain_uuid='%s'", DOMAIN_DATABASE_VERSION, domain_uuid);
-    Info_new( __func__, LOG_INFO, domain, "Domain '%s' created with db_version=%d", domain_uuid, DOMAIN_DATABASE_VERSION );
+    DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `syn_cameras` ("
+                       "`syn_camera_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                       "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                       "`syn_id` INT(11) NOT NULL,"
+                       "`camera_id` INT(11) NOT NULL,"
+                       "UNIQUE KEY `uk_syn_cameras` (`syn_id`,`camera_id`),"
+                       "CONSTRAINT `fk_syn_cameras_syn_id` FOREIGN KEY (`syn_id`) REFERENCES `syns` (`syn_id`) ON DELETE CASCADE ON UPDATE CASCADE,"
+                       "CONSTRAINT `fk_syn_cameras_camera_id` FOREIGN KEY (`camera_id`) REFERENCES `cameras` (`camera_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+                       ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci" );
+
+    DOMAIN_create_histo_bit ( domain );
+
+    DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `agent_dls` ("
+                       "`agent_dls_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                       "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+                       "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                       "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL,"
+                       "`description` VARCHAR(128) NOT NULL DEFAULT 'D.L.S',"
+                       "`enable` BOOLEAN NOT NULL DEFAULT 1,"
+                       "`log_level` INT(11) NOT NULL DEFAULT 6,"
+                       "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+                       "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+                       "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+                       "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+                       "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+                       "`agent_status` VARCHAR(128) NOT NULL DEFAULT 'waiting for agent start',"
+                       "CONSTRAINT `fk_agent_dls_server_uuid` FOREIGN KEY (`server_uuid`) "
+                       "REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+                       ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
+
+    DOMAIN_normalize_keys ( domain );
+
+    gint db_version = DOMAIN_DATABASE_VERSION;
+    Json_add_int ( domain->config, "db_version", db_version );
+    DB_Write ( DOMAIN_tree_get ("master"), "UPDATE domains SET db_version = %d WHERE domain_uuid='%s'", db_version, domain_uuid);
+    Info ( __func__, "domain", domain->uuid, LOG_INFO, "Domain '%s' created with db_version=%d", domain_uuid, db_version );
   }
 /******************************************************************************************************************************/
 /* DOMAIN_update_domainDB: Met a jour la version de database du domaine                                                       */
@@ -891,7 +1115,7 @@
  static void DOMAIN_update_domainDB ( struct DOMAIN *domain )
   { gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
     gint db_version    = Json_get_int    ( domain->config, "db_version" );
-    Info_new( __func__, LOG_INFO, domain, "Domain '%s' updating from db_version %d to %d", domain_uuid, db_version, DOMAIN_DATABASE_VERSION );
+    Info ( __func__, "domain", domain->uuid, LOG_INFO, "Domain '%s' updating from db_version %d to %d", domain_uuid, db_version, DOMAIN_DATABASE_VERSION );
     if (db_version<1)
      { DB_Write ( domain, "ALTER TABLE `agents` DROP `run_as`" );
        DB_Write ( domain, "ALTER TABLE `agents` ADD  `headless` BOOLEAN NOT NULL DEFAULT '1' AFTER `hostname`");
@@ -1171,7 +1395,7 @@
                                "`last_update` DATETIME(2) NOT NULL"
                                ") ENGINE=ARIA DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci" );
 
-       JsonNode *RootNode = Json_node_create();
+       JsonNode *RootNode = Json_create();
        DB_Read ( domain, RootNode, "bits", "SELECT tech_id, acronyme FROM dictionnaire group by tech_id, acronyme " );
        GList *Requests = json_array_get_elements ( Json_get_array ( RootNode, "bits" ) );
        GList *requests = Requests;
@@ -1186,9 +1410,9 @@
           requests = g_list_next(requests);
         }
        g_list_free(Requests);
-       json_node_unref ( RootNode );
+       Json_unref ( RootNode );
 
-       Info_new ( __func__, LOG_NOTICE, domain, "DATABASE Move Archive table in %f s", ( Global.Top - top ) / 10.0 );
+       Info ( __func__, "domain", domain->uuid, LOG_NOTICE, "DATABASE Move Archive table in %f s", ( Global.Top - top ) / 10.0 );
      }
 
     if (db_version<46)
@@ -1375,9 +1599,9 @@
        DB_Write ( domain, "ALTER TABLE audio_map RENAME TO audio_zone_map" );
        DB_Write ( domain, "ALTER TABLE audio_zone_map CHANGE `audio_map_id` `audio_zone_map_id` INT(11)" );
        DB_Write ( domain, "ALTER TABLE audio_zone_map DROP `agent_uuid`" );
-       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD `thread_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL" );
-       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD CONSTRAINT fk_audio_zone_map_thread_tech_id FOREIGN KEY (`thread_tech_id`) REFERENCES `audio` (`thread_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
-       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD UNIQUE `uk_audio_zone_id_thread_tech_id` (`audio_zone_id`, `thread_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD CONSTRAINT fk_audio_zone_map_agent_tech_id FOREIGN KEY (`agent_tech_id`) REFERENCES `audio` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE audio_zone_map ADD UNIQUE `uk_audio_zone_id_agent_tech_id` (`audio_zone_id`, `agent_tech_id` )" );
      }
 
     if (db_version<71)
@@ -1517,21 +1741,668 @@
     if (db_version<86)
      { DB_Write ( domain, "UPDATE `syns` SET `page`='HOME' WHERE syn_id=1" ); }
 
+    if (db_version<87)
+     { DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `cameras` ("
+                          "`camera_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`name` VARCHAR(128) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+                          "`url` VARCHAR(128) NOT NULL DEFAULT '',"
+                          "`access_level` INT(11) NOT NULL DEFAULT '0'"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
+     }
+
+    if (db_version<88)
+     { DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `syn_cameras` ("
+                          "`syn_camera_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`syn_id` INT(11) NOT NULL,"
+                          "`camera_id` INT(11) NOT NULL,"
+                          "UNIQUE KEY `uk_syn_cameras` (`syn_id`,`camera_id`),"
+                          "CONSTRAINT `fk_syn_cameras_syn_id` FOREIGN KEY (`syn_id`) REFERENCES `syns` (`syn_id`) ON DELETE CASCADE ON UPDATE CASCADE,"
+                          "CONSTRAINT `fk_syn_cameras_camera_id` FOREIGN KEY (`camera_id`) REFERENCES `cameras` (`camera_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci" );
+     }
+
+    if (db_version<89)
+     { DB_Write ( domain, "ALTER TABLE `audit_log` ADD `access_level` INT(11) NOT NULL DEFAULT 0 AFTER `classe`" ); }
+
+    if (db_version<90)
+     { DB_Write ( domain, "ALTER TABLE `mnemos_CI` ADD `deletable` BOOLEAN NOT NULL DEFAULT '1' AFTER `mnemo_ci_id`" ); }
+
+    if (db_version<91)
+     { DB_Write ( domain, "ALTER TABLE `cameras` ADD `enable` BOOLEAN NOT NULL DEFAULT '1' AFTER `access_level`" ); }
+
+    if (db_version<92)
+     { DB_Write ( domain, "INSERT IGNORE INTO `syns` (`syn_id`, `parent_id`, `libelle`, `page`, `image`, `access_level`) VALUES (2, 1, 'Système', 'SYSTEM', 'syn_parametres.png', 5)" ); }
+
+    if (db_version<93)
+     { DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `debug` `log_level` INT(11) NOT NULL DEFAULT 6" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` DROP FOREIGN KEY `fk_phidget_io_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` DROP FOREIGN KEY `phidget_IO_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` ADD CONSTRAINT `fk_phidget_io_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `phidget` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+     }
+
+    if (db_version<94)
+     { DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `server` ("
+                          "`server_uuid` VARCHAR(37) PRIMARY KEY NOT NULL,"
+                          "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`agent_tech_id` VARCHAR(64) NOT NULL,"
+                          "`description` VARCHAR(128) NOT NULL DEFAULT '',"
+                          "`start_time` DATETIME DEFAULT NOW(),"
+                          "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+                          "`heartbeat_time` DATETIME DEFAULT NOW(),"
+                          "`is_master` BOOLEAN NOT NULL DEFAULT 0,"
+                          "`headless` BOOLEAN NOT NULL DEFAULT '1'"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci;" );
+
+        DB_Write ( domain, "INSERT IGNORE INTO `server` "
+                          "(`server_uuid`, `date_create`, `agent_tech_id`, `headless`, `is_master`, "
+                          " `description`, `heartbeat_time`, `start_time`, `version`) "
+                          "SELECT `agent_uuid` AS `server_uuid`, `install_time` AS `date_create`, `agent_hostname` AS `agent_tech_id`, "
+                          "       `headless`, `is_master`, `description`, `heartbeat_time`, `start_time`, `version` "
+                          "FROM `agents`" );
+
+       DB_Write ( domain, "ALTER TABLE `phidget` DROP FOREIGN KEY `fk_phidget_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` DROP FOREIGN KEY `phidget_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `phidget_id`" );
+       DB_Write ( domain, "UPDATE `phidget` SET `server_uuid` = `agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `phidget` DROP `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD `start_time` DATETIME DEFAULT NOW() AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `start_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `date_create` `date_create` DATETIME NOT NULL DEFAULT NOW() AFTER `server_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `agent_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '' AFTER `date_create`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `description` `description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '' AFTER `agent_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `log_level` `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `description`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `enable` `enable` BOOLEAN NOT NULL DEFAULT '1' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `start_time` `start_time` DATETIME DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `start_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `version`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `mqtt_connected` `mqtt_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `hostname` `hostname` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '' AFTER `mqtt_connected`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `password` `password` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '' AFTER `hostname`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `serial` `serial` INT(11) UNIQUE NOT NULL DEFAULT '0' AFTER `password`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD CONSTRAINT `fk_phidget_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+     }
+
+    if (db_version<95)
+     { DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `log_facilities` ("
+                          "`log_facility_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`log_facility` VARCHAR(64) COLLATE utf8_unicode_ci UNIQUE NOT NULL"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=10000;" );
+
+       DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `agent_log_facilities` ("
+                          "`agent_log_facility_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`agent_tech_id` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+                          "`log_facility` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+                          "UNIQUE (`agent_tech_id`, `log_facility`),"
+                          "CONSTRAINT `fk_agent_log_facilities_log_facility` FOREIGN KEY (`log_facility`) REFERENCES `log_facilities` (`log_facility`) ON DELETE CASCADE ON UPDATE CASCADE"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE utf8_unicode_ci AUTO_INCREMENT=10000;" );
+
+       DB_Write ( domain, "INSERT IGNORE INTO `log_facilities` (`log_facility`) VALUES "
+                          "('api_config'),('http'),('json'),('local_config'),('log'),"
+                          "('mnemo'),('mqtt'),('mqtt_api'),('mqtt_local')" );
+     }
+
+    if (db_version<96)
+     { DB_Write ( domain, "ALTER TABLE `server` CHANGE `agent_tech_id` `server_hostname` VARCHAR(64) NOT NULL" ); }
+
+    if (db_version<97)
+     { DB_Write ( domain, "ALTER TABLE `server` DROP COLUMN `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `server` DROP COLUMN `enable`" );
+       DB_Write ( domain, "ALTER TABLE `server` DROP COLUMN `mqtt_connected`" );
+     }
+
+    if (db_version<98)
+     { DB_Write ( domain, "RENAME TABLE `server` TO `servers`" );
+     }
+
+    if (db_version<99)
+     { DB_Write ( domain, "ALTER TABLE `phidget_IO` ADD `unite` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT '' AFTER `libelle`" );
+     }
+
+    if (db_version<100)
+     { DB_Write ( domain, "ALTER TABLE `phidget` ADD COLUMN IF NOT EXISTS `agent_status` "
+                "VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `mqtt_connected`" );
+     }
+
+    if (db_version<101)
+     { DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `server_uuid` "
+                "VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `shelly_id`" );
+       DB_Write ( domain, "UPDATE `shelly` SET `server_uuid` = `agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `shelly` CHANGE `server_uuid` `server_uuid` "
+                          "VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `agent_tech_id` "
+                "VARCHAR(32) COLLATE utf8_unicode_ci NULL AFTER `date_create`" );
+       DB_Write ( domain, "UPDATE `shelly` SET `agent_tech_id` = `thread_tech_id` WHERE `agent_tech_id` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `shelly` CHANGE `agent_tech_id` `agent_tech_id` "
+                          "VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "UPDATE `shelly` SET `log_level` = 6" );
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `agent_status` "
+                          "VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `mqtt_connected`" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` DROP FOREIGN KEY `fk_shelly_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` DROP FOREIGN KEY `shelly_ibfk_1`" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` DROP COLUMN `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD CONSTRAINT `fk_shelly_server_uuid` "
+                          "FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+     }
+
+    if (db_version<102)
+     { DB_Write ( domain, "DROP VIEW IF EXISTS `threads`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `teleinfoedf_id`" );
+       DB_Write ( domain, "UPDATE `teleinfoedf` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` DROP FOREIGN KEY `teleinfoedf_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` DROP FOREIGN KEY `fk_teleinfoedf_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD CONSTRAINT `fk_teleinfoedf_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `ups` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `ups_id`" );
+       DB_Write ( domain, "UPDATE `ups` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `ups` DROP FOREIGN KEY `ups_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `ups` DROP FOREIGN KEY `fk_ups_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `ups` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `ups` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `ups` ADD CONSTRAINT `fk_ups_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `meteo_id`" );
+       DB_Write ( domain, "UPDATE `meteo` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `meteo` DROP FOREIGN KEY `meteo_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` DROP FOREIGN KEY `fk_meteo_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `meteo` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD CONSTRAINT `fk_meteo_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `modbus_id`" );
+       DB_Write ( domain, "UPDATE `modbus` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `modbus` DROP FOREIGN KEY `modbus_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` DROP FOREIGN KEY `fk_modbus_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `modbus` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD CONSTRAINT `fk_modbus_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `smsg_id`" );
+       DB_Write ( domain, "UPDATE `smsg` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `smsg` DROP FOREIGN KEY `smsg_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` DROP FOREIGN KEY `fk_smsg_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `smsg` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD CONSTRAINT `fk_smsg_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `audio` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `audio_id`" );
+       DB_Write ( domain, "UPDATE `audio` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `audio` DROP FOREIGN KEY `audio_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `audio` DROP FOREIGN KEY `fk_audio_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `audio` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `audio` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `audio` ADD CONSTRAINT `fk_audio_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `radio` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `radio_id`" );
+       DB_Write ( domain, "UPDATE `radio` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `radio` DROP FOREIGN KEY `radio_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `radio` DROP FOREIGN KEY `fk_radio_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `radio` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `radio` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `radio` ADD CONSTRAINT `fk_radio_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `dmx` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `dmx_id`" );
+       DB_Write ( domain, "UPDATE `dmx` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `dmx` DROP FOREIGN KEY `dmx_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `dmx` DROP FOREIGN KEY `fk_dmx_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `dmx` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `dmx` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `dmx` ADD CONSTRAINT `fk_dmx_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `imsgs_id`" );
+       DB_Write ( domain, "UPDATE `imsgs` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` DROP FOREIGN KEY `imsgs_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` DROP FOREIGN KEY `fk_imsgs_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD CONSTRAINT `fk_imsgs_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD COLUMN IF NOT EXISTS `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NULL AFTER `gpiod_id`" );
+       DB_Write ( domain, "UPDATE `gpiod` SET `server_uuid`=`agent_uuid` WHERE `server_uuid` IS NULL" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP FOREIGN KEY `gpiod_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP FOREIGN KEY `fk_gpiod_agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP INDEX `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` CHANGE `server_uuid` `server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP COLUMN `agent_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD UNIQUE `uk_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD CONSTRAINT `fk_gpiod_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `servers` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+       DB_Write ( domain, "DROP TABLE IF EXISTS `agents`" );
+     }
+
+    if (db_version<103)
+     { DB_Write ( domain, "ALTER TABLE `modbus_DI` DROP FOREIGN KEY `modbus_DI_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI` DROP FOREIGN KEY `fk_modbus_di_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI` DROP CONSTRAINT `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI` DROP CONSTRAINT `thread_tech_id_2`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` DROP FOREIGN KEY `modbus_DO_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` DROP FOREIGN KEY `fk_modbus_do_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` DROP CONSTRAINT `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` DROP CONSTRAINT `thread_tech_id_2`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` DROP FOREIGN KEY `modbus_AI_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` DROP FOREIGN KEY `fk_modbus_ai_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` DROP CONSTRAINT `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` DROP CONSTRAINT `thread_tech_id_2`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` DROP FOREIGN KEY `modbus_AO_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` DROP FOREIGN KEY `fk_modbus_ao_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` DROP CONSTRAINT `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` DROP CONSTRAINT `thread_tech_id_2`" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` DROP FOREIGN KEY `audio_zone_map_ibfk_2`" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` DROP FOREIGN KEY `fk_audio_zone_map_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO` DROP FOREIGN KEY `gpiod_IO_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO` DROP FOREIGN KEY `fk_gpiod_io_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` DROP INDEX `uk_audio_zone_id_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP INDEX `uk_server_uuid_thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `mappings` DROP INDEX `thread_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `mappings` DROP INDEX `thread_tech_id_2`" );
+       DB_Write ( domain, "ALTER TABLE `mappings` CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `mappings` CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `mappings` ADD UNIQUE `uk_mappings_agent_tech_id_agent_acronyme` (`agent_tech_id`,`agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `mappings` ADD UNIQUE `uk_mappings_agent_tech_id_agent_acronyme_tech_id_acronyme` (`agent_tech_id`,`agent_acronyme`,`tech_id`,`acronyme`)" );
+
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `ups`        CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `meteo`      CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus`     CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `smsg`       CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `audio`      CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL" );
+       DB_Write ( domain, "ALTER TABLE `radio`      CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `dmx`        CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `imsgs`      CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `gpiod`      CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO`   CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO`   CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI`  CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI`  CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO`  CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO`  CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI`  CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI`  CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO`  CHANGE `thread_tech_id` `agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO`  CHANGE `thread_acronyme` `agent_acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI` ADD CONSTRAINT `fk_modbus_di_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DI` ADD CONSTRAINT `uk_modbus_di_agent_tech_id_acronyme` UNIQUE (`agent_tech_id`, `agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` ADD CONSTRAINT `fk_modbus_do_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO` ADD CONSTRAINT `uk_modbus_do_agent_tech_id_acronyme` UNIQUE (`agent_tech_id`, `agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` ADD CONSTRAINT `fk_modbus_ai_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI` ADD CONSTRAINT `uk_modbus_ai_agent_tech_id_acronyme` UNIQUE (`agent_tech_id`, `agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` ADD CONSTRAINT `fk_modbus_ao_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `modbus` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO` ADD CONSTRAINT `uk_modbus_ao_agent_tech_id_acronyme` UNIQUE (`agent_tech_id`, `agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` ADD CONSTRAINT `fk_audio_zone_map_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `audio` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO` ADD CONSTRAINT `fk_gpiod_io_agent_tech_id` FOREIGN KEY (`agent_tech_id`) REFERENCES `gpiod` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `audio_zone_map` ADD UNIQUE `uk_audio_zone_id_agent_tech_id` (`audio_zone_id`, `agent_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO` ADD UNIQUE `uk_gpiod_io_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`)" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD UNIQUE `uk_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+     }
+
+    if (db_version<104)
+     { DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `ups` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `ups` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `ups` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `audio` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `audio` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `audio` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` DROP COLUMN `debug`" );
+
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP COLUMN `debug`" );
+     }
+
+    if (db_version<105)
+     { DB_Write ( domain, "ALTER TABLE `servers` ADD COLUMN IF NOT EXISTS `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `description`" );
+       DB_Write ( domain, "ALTER TABLE `servers` ADD COLUMN IF NOT EXISTS `mqtt_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `servers` ADD COLUMN IF NOT EXISTS `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `mqtt_connected`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `log_level` `log_level` INT(11) NOT NULL DEFAULT 6 AFTER `description`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `mqtt_connected` `mqtt_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `agent_status` `agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start' AFTER `mqtt_connected`" );
+     }
+
+    if (db_version<106)
+     { DB_Write ( domain, "ALTER TABLE `servers` CHANGE `server_hostname` `agent_tech_id` VARCHAR(64) NOT NULL" );
+     }
+
+    if (db_version<107)
+     { DB_Write ( domain, "ALTER TABLE `servers` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `log_level`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `audio` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `audio` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `audio` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `ups` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `ups` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `ups` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD COLUMN IF NOT EXISTS `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `start_time` `start_time` DATETIME NOT NULL DEFAULT NOW() AFTER `enable`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `heartbeat_time` `heartbeat_time` DATETIME NOT NULL DEFAULT NOW() AFTER `start_time`" );
+     }
+
+    if (db_version<108)
+     { DB_Write ( domain, "ALTER TABLE `servers` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `servers` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `shelly` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `shelly` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `modbus` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `modbus` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `audio` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `audio` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `imsgs` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `smsg` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `smsg` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `ups` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `ups` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `meteo` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `meteo` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+
+       DB_Write ( domain, "ALTER TABLE `phidget` ADD COLUMN IF NOT EXISTS `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget` CHANGE `version` `version` VARCHAR(32) NOT NULL DEFAULT 'none' AFTER `heartbeat_time`" );
+     }
+
+    if (db_version<110)
+     { DB_Write ( domain, "RENAME TABLE `servers` TO `server`" );
+     }
+
+    if (db_version<111)
+     { DB_Write ( domain, "ALTER TABLE `server`      CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `teleinfoedf` CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `shelly`      CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `modbus`      CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `audio`       CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs`       CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `smsg`        CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `ups`         CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `meteo`       CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod`       CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+       DB_Write ( domain, "ALTER TABLE `phidget`     CHANGE `mqtt_connected` `mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0 AFTER `heartbeat_time`" );
+     }
+
+    if (db_version<114)
+     { DB_Write ( domain, "ALTER TABLE `server` ADD UNIQUE KEY IF NOT EXISTS `uk_server_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+                                            /* Ajout avant suppression: fk_gpiod_server_uuid exige un index sur server_uuid */
+       DB_Write ( domain, "ALTER TABLE `gpiod` ADD UNIQUE KEY IF NOT EXISTS `uk_gpiod_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP INDEX IF EXISTS `uk_server_uuid_agent_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `gpiod` DROP INDEX IF EXISTS `server_uuid`" );
+     }
+
+    if (db_version<115)
+     { DB_Write ( domain, "ALTER TABLE `server` DROP COLUMN IF EXISTS `headless`" ); }
+
+    if (db_version<116)
+     { DB_Write ( domain, "ALTER TABLE `modbus` DROP COLUMN IF EXISTS `max_request_par_sec`" ); }
+
+    if (db_version<117)
+     { DB_Write ( domain, "ALTER TABLE `modbus_DI`  CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_DO`  CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AI`  CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `modbus_AO`  CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `phidget_IO` CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       DB_Write ( domain, "ALTER TABLE `gpiod_IO`   CHANGE `libelle` `description` VARCHAR(128) NOT NULL DEFAULT ''" );
+       const gchar *tables[] = { "mnemos_DI", "mnemos_DO", "mnemos_AI", "mnemos_AO", "mnemos_CI", "mnemos_WATCHDOG", "mnemos_HORLOGE" };
+       for (guint i=0; i<G_N_ELEMENTS(tables); i++)
+        { DB_Write ( domain, "ALTER TABLE `%s` ADD `agent_description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '' AFTER `libelle`", tables[i] );
+          DB_Write ( domain, "UPDATE `%s` SET agent_description=libelle WHERE deletable=0", tables[i] );
+        }
+     }
+
+    if (db_version<118)
+     { DB_Write ( domain, "ALTER TABLE `smsg`  DROP FOREIGN KEY `fk_smsg_server_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `imsgs` DROP FOREIGN KEY `fk_imsgs_server_uuid`" );
+       DB_Write ( domain, "RENAME TABLE `smsg` TO `sms`, `imsgs` TO `imsg`" );
+       DB_Write ( domain, "ALTER TABLE `sms`  CHANGE `smsg_id`  `sms_id`  INT(11) NOT NULL AUTO_INCREMENT" );
+       DB_Write ( domain, "ALTER TABLE `imsg` CHANGE `imsgs_id` `imsg_id` INT(11) NOT NULL AUTO_INCREMENT" );
+       DB_Write ( domain, "ALTER TABLE `sms`  ADD CONSTRAINT `fk_sms_server_uuid`  FOREIGN KEY (`server_uuid`) REFERENCES `server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `imsg` ADD CONSTRAINT `fk_imsg_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "UPDATE `dls` SET package='Agent_sms' WHERE package='Agent_smsg'" );
+       DB_Write ( domain, "UPDATE `dls` SET package='Agent_imsg' WHERE package='Agent_imsgs'" );
+     }
+
+    if (db_version<119)
+     { DB_Write ( domain, "ALTER TABLE `cameras` ADD UNIQUE KEY IF NOT EXISTS `uk_cameras_name` (`name`)" ); }
+
+    if (db_version<120)
+     { DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `agent_dls` ("
+                          "`agent_dls_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+                          "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL,"
+                          "`description` VARCHAR(128) NOT NULL DEFAULT 'D.L.S',"
+                          "`enable` BOOLEAN NOT NULL DEFAULT 1,"
+                          "`log_level` INT(11) NOT NULL DEFAULT 6,"
+                          "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+                          "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+                          "`agent_status` VARCHAR(128) NOT NULL DEFAULT 'waiting for agent start',"
+                          "CONSTRAINT `fk_agent_dls_server_uuid` FOREIGN KEY (`server_uuid`) "
+                          "REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
+     }
+
+    if (db_version<121)
+     { const gchar *tables[] = { "server", "teleinfoedf", "ups", "meteo", "modbus", "modbus_DI", "modbus_DO", "modbus_AI", "modbus_AO",
+                                 "shelly", "sms", "audio", "audio_zones", "audio_zone_map", "radio", "dmx", "imsg",
+                                 "gpiod", "gpiod_IO", "phidget", "phidget_IO" };
+       for (guint i=0; i<G_N_ELEMENTS(tables); i++)
+        { DB_Write ( domain, "RENAME TABLE IF EXISTS `%s` TO `agent_%s`", tables[i], tables[i] ); }
+
+                                       /* MariaDB ne sait pas renommer une FK: drop des FK, puis des index, puis recréation */
+       const gchar *server_fk[] = { "teleinfoedf", "ups", "meteo", "modbus", "shelly", "sms", "audio", "radio", "dmx", "imsg", "gpiod", "phidget" };
+       for (guint i=0; i<G_N_ELEMENTS(server_fk); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` DROP FOREIGN KEY IF EXISTS `fk_%s_server_uuid`", server_fk[i], server_fk[i] ); }
+
+       const gchar *io_tables[] = { "modbus_DI", "modbus_DO", "modbus_AI", "modbus_AO", "gpiod_IO", "phidget_IO" };
+       const gchar *io_names[]  = { "modbus_di", "modbus_do", "modbus_ai", "modbus_ao", "gpiod_io", "phidget_io" };
+       for (guint i=0; i<G_N_ELEMENTS(io_tables); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` DROP FOREIGN KEY IF EXISTS `fk_%s_agent_tech_id`", io_tables[i], io_names[i] ); }
+
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP FOREIGN KEY IF EXISTS `fk_audio_zone_map_audio_zone_id`" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP FOREIGN KEY IF EXISTS `agent_audio_zone_map_ibfk_1`" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP FOREIGN KEY IF EXISTS `fk_audio_zone_map_agent_tech_id`" );
+
+                                                                         /* Index créés implicitement par les anciennes FK */
+       for (guint i=0; i<G_N_ELEMENTS(server_fk); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` DROP INDEX IF EXISTS `fk_%s_server_uuid`", server_fk[i], server_fk[i] ); }
+       DB_Write ( domain, "ALTER TABLE `agent_sms`  DROP INDEX IF EXISTS `fk_smsg_server_uuid`" );
+       DB_Write ( domain, "ALTER TABLE `agent_imsg` DROP INDEX IF EXISTS `fk_imsgs_server_uuid`" );
+       for (guint i=0; i<G_N_ELEMENTS(io_tables); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` DROP INDEX IF EXISTS `fk_%s_agent_tech_id`", io_tables[i], io_names[i] ); }
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP INDEX IF EXISTS `fk_audio_zone_map_audio_zone_id`" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP INDEX IF EXISTS `fk_audio_zone_map_agent_tech_id`" );
+
+       DB_Write ( domain, "ALTER TABLE `agent_server` DROP INDEX IF EXISTS `uk_server_server_uuid_agent_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `agent_server` ADD UNIQUE KEY IF NOT EXISTS `uk_agent_server_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE `agent_gpiod` DROP INDEX IF EXISTS `uk_gpiod_server_uuid_agent_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `agent_gpiod` ADD UNIQUE KEY IF NOT EXISTS `uk_agent_gpiod_server_uuid_agent_tech_id` (`server_uuid`, `agent_tech_id`)" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` DROP INDEX IF EXISTS `uk_audio_zone_id_agent_tech_id`" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` ADD UNIQUE KEY IF NOT EXISTS `uk_agent_audio_zone_map_audio_zone_id_agent_tech_id` (`audio_zone_id`, `agent_tech_id`)" );
+       for (guint i=0; i<G_N_ELEMENTS(io_tables)-1; i++)                                                   /* Sauf phidget_IO */
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` DROP INDEX IF EXISTS `uk_%s_agent_tech_id_agent_acronyme`", io_tables[i], io_names[i] );
+          DB_Write ( domain, "ALTER TABLE `agent_%s` DROP INDEX IF EXISTS `uk_%s_agent_tech_id_acronyme`", io_tables[i], io_names[i] );
+          DB_Write ( domain, "ALTER TABLE `agent_%s` ADD UNIQUE KEY IF NOT EXISTS `uk_agent_%s_agent_tech_id_agent_acronyme` (`agent_tech_id`, `agent_acronyme`)",
+                     io_tables[i], io_names[i] );
+        }
+
+       for (guint i=0; i<G_N_ELEMENTS(server_fk); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` ADD CONSTRAINT `fk_agent_%s_server_uuid` FOREIGN KEY IF NOT EXISTS (`server_uuid`) "
+                             "REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE", server_fk[i], server_fk[i] );
+        }
+       const gchar *io_parents[] = { "modbus", "modbus", "modbus", "modbus", "gpiod", "phidget" };
+       for (guint i=0; i<G_N_ELEMENTS(io_tables); i++)
+        { DB_Write ( domain, "ALTER TABLE `agent_%s` ADD CONSTRAINT `fk_agent_%s_agent_tech_id` FOREIGN KEY IF NOT EXISTS (`agent_tech_id`) "
+                             "REFERENCES `agent_%s` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE", io_tables[i], io_names[i], io_parents[i] );
+        }
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` ADD CONSTRAINT `fk_agent_audio_zone_map_audio_zone_id` FOREIGN KEY IF NOT EXISTS (`audio_zone_id`) "
+                          "REFERENCES `agent_audio_zones` (`audio_zone_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+       DB_Write ( domain, "ALTER TABLE `agent_audio_zone_map` ADD CONSTRAINT `fk_agent_audio_zone_map_agent_tech_id` FOREIGN KEY IF NOT EXISTS (`agent_tech_id`) "
+                          "REFERENCES `agent_audio` (`agent_tech_id`) ON DELETE CASCADE ON UPDATE CASCADE" );
+
+                                                          /* En v120, la FK vers agent_server échouait sur base non renommée */
+       DB_Write ( domain, "CREATE TABLE IF NOT EXISTS `agent_dls` ("
+                          "`agent_dls_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+                          "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+                          "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL,"
+                          "`description` VARCHAR(128) NOT NULL DEFAULT 'D.L.S',"
+                          "`enable` BOOLEAN NOT NULL DEFAULT 1,"
+                          "`log_level` INT(11) NOT NULL DEFAULT 6,"
+                          "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+                          "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+                          "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+                          "`agent_status` VARCHAR(128) NOT NULL DEFAULT 'waiting for agent start',"
+                          "CONSTRAINT `fk_agent_dls_server_uuid` FOREIGN KEY (`server_uuid`) "
+                          "REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+                          ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
+     }
+
+    if (db_version<122)
+     { DOMAIN_normalize_keys ( domain ); }
+
+    if (db_version<123)
+     { if (!DB_Write ( domain, "ALTER TABLE `agent_imsg` "
+                   "CHANGE COLUMN IF EXISTS `jabberid` `jabber_id` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT', "
+                   "CHANGE COLUMN IF EXISTS `password` `jabber_password` VARCHAR(80) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'DEFAULT'" ))
+      { return; }
+     }
+    if (db_version<124)
+     { if (!DB_Write ( domain, "DELETE FROM `agent_log_facilities`" )) return;
+       if (!DB_Write ( domain, "ALTER TABLE `agent_log_facilities` DROP FOREIGN KEY `fk_agent_log_facilities_log_facility`" )) return;
+       if (!DB_Write ( domain, "ALTER TABLE `agent_log_facilities` CHANGE COLUMN `log_facility` `log_facility_id` INT(11) NOT NULL, "
+                               "ADD CONSTRAINT `fk_agent_log_facilities_log_facility_id` FOREIGN KEY (`log_facility_id`) "
+                               "REFERENCES `log_facilities` (`log_facility_id`) ON DELETE CASCADE ON UPDATE CASCADE" )) return;
+       if (!DOMAIN_seed_log_facilities ( domain )) return;
+     }
+    if (db_version<125)
+     { if (!DB_Write ( domain, "ALTER TABLE `agent_modbus_DO` CHANGE COLUMN IF EXISTS `ed` `sd` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" )) return;
+       if (!DB_Write ( domain, "ALTER TABLE `agent_modbus_AI` CHANGE COLUMN IF EXISTS `ed` `ea` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" )) return;
+       if (!DB_Write ( domain, "ALTER TABLE `agent_modbus_AO` CHANGE COLUMN IF EXISTS `ed` `sa` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL DEFAULT ''" )) return;
+     }
+    if (db_version<126)                                     /* Les domaines créés après la v66 n'avaient pas l'index */
+     { if (!DB_Write ( domain, "ALTER TABLE `histo_msgs` ADD FULLTEXT INDEX IF NOT EXISTS `search_ftx` "
+                               "(`tech_id`,`acronyme`,`libelle`,`syn_page`,`dls_shortname`,`nom_ack`)" )) return;
+     }
+    if (db_version<127)                                          /* Etat de vie publié par les agents sur le topic STATUS */
+     { const gchar *tables[] = { "server", "teleinfoedf", "ups", "meteo", "modbus", "shelly", "sms", "audio",
+                                 "radio", "dmx", "imsg", "gpiod", "phidget", "dls" };
+       for (guint i=0; i<G_N_ELEMENTS(tables); i++)
+        { if (!DB_Write ( domain, "ALTER TABLE `agent_%s` ADD COLUMN IF NOT EXISTS `agent_alive` BOOLEAN NOT NULL DEFAULT 0 "
+                                  "AFTER `heartbeat_time`", tables[i] )) return;
+        }
+     }
+    if (db_version<128)                          /* Décompte restant des watchdogs, pour restauration au reload des plugins */
+     { if (!DB_Write ( domain, "ALTER TABLE `mnemos_WATCHDOG` ADD COLUMN IF NOT EXISTS `restant` INT(11) NOT NULL DEFAULT 0" )) return;
+       if (!DB_Write ( domain, "ALTER TABLE `msgs` ADD COLUMN IF NOT EXISTS `libelle_converted` "
+                               "VARCHAR(256) COLLATE utf8_unicode_ci NOT NULL DEFAULT '' AFTER `etat`" )) return;
+     }
+    if (db_version<129 && !DOMAIN_create_histo_bit ( domain ))
+     { Info ( __func__, "domain", domain->uuid, LOG_ERR, "Unable to create histo_bit; database version remains %d", db_version );
+       return;
+     }
+    if (db_version<130)
+     { if (!DB_Write ( domain, "ALTER TABLE `mnemos_REGISTRE` "
+                               "DROP COLUMN IF EXISTS `map_question_vocale`, "
+                               "DROP COLUMN IF EXISTS `map_reponse_vocale`" )) return;
+     }
+    if (db_version<131)                                  /* Mémoire du front montant des watchdogs, pour restauration */
+     { if (!DB_Write ( domain, "ALTER TABLE `mnemos_WATCHDOG` ADD COLUMN IF NOT EXISTS `etat` BOOLEAN NOT NULL DEFAULT 0 "
+                               "AFTER `restant`" )) return;
+     }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,
-               "CREATE OR REPLACE VIEW threads AS "
-               "SELECT agent_uuid, 'teleinfoedf' AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM teleinfoedf UNION "
-               "SELECT agent_uuid, 'meteo'       AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM meteo UNION "
-               "SELECT agent_uuid, 'shelly'      AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM shelly UNION "
-               "SELECT agent_uuid, 'modbus'      AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM modbus UNION "
-               "SELECT agent_uuid, 'smsg'        AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM smsg UNION "
-               "SELECT agent_uuid, 'audio'       AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM audio UNION "
-               "SELECT agent_uuid, 'radio'       AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM radio UNION "
-               "SELECT agent_uuid, 'imsgs'       AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM imsgs UNION "
-               "SELECT agent_uuid, 'gpiod'       AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM gpiod UNION "
-               "SELECT agent_uuid, 'phidget'     AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM phidget UNION "
-               "SELECT agent_uuid, 'ups'         AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM ups UNION "
-               "SELECT agent_uuid, 'dmx'         AS thread_classe, thread_tech_id, enable, debug, description, mqtt_connected, heartbeat_time >= NOW() - INTERVAL 60 SECOND AS is_alive FROM dmx "
+               "CREATE OR REPLACE VIEW agents AS "
+               "SELECT server_uuid, 'server'      AS agent_classe, agent_tech_id, TRUE AS enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_server UNION "
+               "SELECT server_uuid, 'shelly'      AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_shelly  UNION "
+               "SELECT server_uuid, 'modbus'      AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_modbus  UNION "
+               "SELECT server_uuid, 'audio'       AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_audio  UNION "
+               "SELECT server_uuid, 'imsg'        AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_imsg  UNION "
+               "SELECT server_uuid, 'sms'         AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_sms  UNION "
+               "SELECT server_uuid, 'ups'         AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_ups  UNION "
+               "SELECT server_uuid, 'teleinfoedf' AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_teleinfoedf  UNION "
+               "SELECT server_uuid, 'meteo'       AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_meteo  UNION "
+               "SELECT server_uuid, 'gpiod'       AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_gpiod  UNION "
+               "SELECT server_uuid, 'phidget'     AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_phidget UNION "
+               "SELECT server_uuid, 'dls'         AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_dls "
              );
 
     DB_Write ( domain,
@@ -1545,7 +2416,7 @@
                "SELECT mnemo_bi_id,       'BI',         tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_BI       UNION "
                "SELECT mnemo_mono_id,     'MONO',       tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_MONO     UNION "
                "SELECT mnemo_ch_id,       'CH',         tech_id, acronyme,  libelle, '1/10 secondes', 1         FROM mnemos_CH       UNION "
-               "SELECT mnemo_ci_id,       'CI',         tech_id, acronyme,  libelle, unite,           1         FROM mnemos_CI       UNION "
+               "SELECT mnemo_ci_id,       'CI',         tech_id, acronyme,  libelle, unite,           deletable FROM mnemos_CI       UNION "
                "SELECT mnemo_horloge_id,  'HORLOGE',    tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_HORLOGE  UNION "
                "SELECT mnemo_tempo_id,    'TEMPO',      tech_id, acronyme,  libelle, 'boolean',       1         FROM mnemos_TEMPO    UNION "
                "SELECT mnemo_registre_id, 'REGISTRE',   tech_id, acronyme,  libelle, unite,           1         FROM mnemos_REGISTRE UNION "
@@ -1569,54 +2440,34 @@
                "(SELECT SUM(dls.nbr_ligne) FROM dls) AS nbr_dls_lignes, "
                "(SELECT SUM(dls.compil_time) FROM dls) AS dls_compil_time, "
                "(SELECT COUNT(*) FROM cleanup) AS nbr_cleanup, "
+               "(SELECT COUNT(*) FROM agent_server) AS nbr_servers, "
                "(SELECT COUNT(*) FROM agents) AS nbr_agents, "
-               "(SELECT COUNT(*) FROM threads) AS nbr_threads, "
                "(SELECT COUNT(*) FROM msgs) AS nbr_dls_msgs, "
                "(SELECT COUNT(*) FROM histo_msgs) AS nbr_histo_msgs, "
+               "(SELECT COUNT(*) FROM cameras) AS nbr_cameras, "
                "(SELECT COUNT(*) FROM audit_log) AS nbr_audit_log" );
 
 /*-------------------------------------------------------- Opérational -------------------------------------------------------*/
                                                  /* Bit de domaine, non archivés par le master mais par l'API, tous les jours */
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_LIGNE_DLS",    "Nombre de lignes D.L.S", "lignes", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_MOTIFS",       "Nombre de motifs total", "motifs", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_HOT_ARCHIVES", "Nombre d'archives chaudes", "archives", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_COLD_ARCHIVES","Nombre d'archives froides", "archives", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_AGENTS",       "Nombre d'agents", "agents", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_CLEANUP",      "Nombre d'enregistrements dans la table cleanup", "enreg", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_THREADS",      "Nombre de threads", "threads", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS",          "Nombre de D.L.S", "dls", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_ERROR",    "Nombre de D.L.S en erreur", "dls", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_DI",       "Nombre de DI", "DI", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_DO",       "Nombre de DO", "DO", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_AI",       "Nombre de AI", "AI", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_AO",       "Nombre de AO", "AO", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "NBR_DLS_MSGS",     "Nombre de Messages", "msgs", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "DLS_COMPIL_TIME",  "Temps de compilation total", "1/10 s", ARCHIVE_NONE );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "ARCH_MAX_FRAG",    "Taux de fragmentation maximum des archives", "%", ARCHIVE_NONE );
-
-                                                                                    /* Bit du Master, archivage par le master */
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "DLS_BIT_PER_SEC",     "Nombre de changements d'etat par seconde", "/s", ARCHIVE_1_MIN );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "DLS_TOUR_PER_SEC",    "Nombre de tours par seconde", "/s", ARCHIVE_1_MIN );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "DLS_WAIT",            "Délai d'attente DLS", "ms", ARCHIVE_1_MIN );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "MAXRSS",              "Consommation mémoire", "kb", ARCHIVE_1_MIN );
-    Mnemo_auto_create_AI_from_thread ( domain, "SYS", "LOG_PER_MIN",         "Nombre de log par minute", "log", ARCHIVE_1_MIN );
-
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_1MIN",         "Impulsion toutes les minutes" );
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_1SEC",         "Impulsion toutes les secondes" );
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_5SEC",         "Impulsion toutes les 5 secondes" );
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_10SEC",        "Impulsion toutes les 10 secondes" );
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_2HZ",          "Impulsion toutes les demi-secondes" );
-    Mnemo_auto_create_MONO ( domain, FALSE, "SYS", "TOP_5HZ",          "Impulsion toutes les 1/5 secondes" );
-    Mnemo_auto_create_BI   ( domain, FALSE, "SYS", "MQTT_CONNECTED",   "TRUE si l'agent est connecté au MQTT", 0 );
-    Mnemo_auto_create_BI   ( domain, FALSE, "SYS", "FLIPFLOP_2SEC",    "Creneaux d'une durée de deux secondes", 0 );
-    Mnemo_auto_create_BI   ( domain, FALSE, "SYS", "FLIPFLOP_1SEC",    "Creneaux d'une durée d'une seconde", 0 );
-    Mnemo_auto_create_BI   ( domain, FALSE, "SYS", "FLIPFLOP_2HZ",     "Creneaux d'une durée d'une demi seconde", 0 );
-    Mnemo_auto_create_BI   ( domain, FALSE, "SYS", "FLIPFLOP_5HZ",     "Creneaux d'une durée d'un 5ième de seconde", 0 );
-
-    Mnemo_auto_create_DI_from_thread ( domain, "SYS", "TOP_ALERTE_1",  "Demande d'alerte" );
-    Mnemo_auto_create_DI_from_thread ( domain, "SYS", "TOP_ALERTE_2",  "Demande d'alerte" );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_LIGNE_DLS",    "Nombre de lignes D.L.S", "lignes", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_MOTIFS",       "Nombre de motifs total", "motifs", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_HOT_ARCHIVES", "Nombre d'archives chaudes", "archives", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_COLD_ARCHIVES","Nombre d'archives froides", "archives", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_SERVERS",      "Nombre de serveurs", "serveurs", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_AGENTS",       "Nombre d'agents", "agents", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_CLEANUP",      "Nombre d'enregistrements dans la table cleanup", "enreg", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS",          "Nombre de D.L.S", "dls", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_ERROR",    "Nombre de D.L.S en erreur", "dls", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_DI",       "Nombre de DI", "DI", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_DO",       "Nombre de DO", "DO", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_AI",       "Nombre de AI", "AI", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_AO",       "Nombre de AO", "AO", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "NBR_DLS_MSGS",     "Nombre de Messages", "msgs", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "DLS_COMPIL_TIME",  "Temps de compilation total", "1/10 s", ARCHIVE_NONE );
+    Mnemo_auto_create_AI_from_agent ( domain, "SYS", "ARCH_MAX_FRAG",    "Taux de fragmentation maximum des archives", "%", ARCHIVE_NONE );
 
     db_version = DOMAIN_DATABASE_VERSION;
+    Json_add_int ( domain->config, "db_version", db_version );
     DB_Write ( DOMAIN_tree_get("master"), "UPDATE domains SET db_version=%d WHERE domain_uuid ='%s'", db_version, domain_uuid );
   }
 /******************************************************************************************************************************/
@@ -1625,7 +2476,34 @@
 /* Sortie: struct DOMAIN, or NULL si erreur                                                                                   */
 /******************************************************************************************************************************/
  struct DOMAIN *DOMAIN_tree_get ( gchar *domain_uuid )
-  { return ( g_tree_lookup ( Global.domaines, domain_uuid ) ); }
+  { if (!domain_uuid) return(NULL);
+    g_rw_lock_reader_lock ( &Global.domaines_lock );
+    struct DOMAIN *domain = Global.domaines ? g_tree_lookup ( Global.domaines, domain_uuid ) : NULL;
+    g_rw_lock_reader_unlock ( &Global.domaines_lock );
+    return(domain);
+  }
+/******************************************************************************************************************************/
+/* DOMAIN_get_count: Renvoie le nombre de domaines chargés en mémoire                                                         */
+/* Entrée: néant                                                                                                              */
+/* Sortie: le nombre de domaines, 0 si l'arbre n'est pas initialisé                                                           */
+/******************************************************************************************************************************/
+ gint DOMAIN_get_count ( void )
+  { g_rw_lock_reader_lock ( &Global.domaines_lock );
+    gint nbr_domains = Global.domaines ? g_tree_nnodes ( Global.domaines ) : 0;
+    g_rw_lock_reader_unlock ( &Global.domaines_lock );
+    return(nbr_domains);
+  }
+/******************************************************************************************************************************/
+/* DOMAIN_foreach: Parcourt tous les domaines sous verrou de lecture                                                          */
+/* Entrée: callback GTree et données utilisateur                                                                              */
+/* Sortie: néant                                                                                                              */
+/* Warning: le callback ne doit pas prendre le verrou en écriture (DOMAIN_Load_one, DOMAIN_Unload_all): interblocage          */
+/******************************************************************************************************************************/
+ void DOMAIN_foreach ( GTraverseFunc callback, gpointer user_data )
+  { g_rw_lock_reader_lock ( &Global.domaines_lock );
+    if (Global.domaines) g_tree_foreach ( Global.domaines, callback, user_data );
+    g_rw_lock_reader_unlock ( &Global.domaines_lock );
+  }
 /******************************************************************************************************************************/
 /* DOMAIN_Load_one: Charge un domaine en mémoire depuis la base de données                                                    */
 /* Entrée: Le domaine, sous la forme d'un JSON dans un tableau                                                                */
@@ -1634,43 +2512,47 @@
  void DOMAIN_Load_one ( JsonNode *domaine_config )
   {
     if (!domaine_config)
-     { Info_new ( __func__, LOG_ERR, NULL, "No Config. Loading Failed" ); return; }
+     { Info ( __func__, "domain", "master", LOG_ERR, "No Config. Loading Failed" ); return; }
 
     gchar *domain_uuid = Json_get_string ( domaine_config, "domain_uuid" );
     if (!domain_uuid)
-     { Info_new ( __func__, LOG_ERR, NULL, "No domain_uuid. Loading Failed" ); return; }
+     { Info ( __func__, "domain", "master", LOG_ERR, "No domain_uuid. Loading Failed" ); return; }
 
-    Info_new ( __func__, LOG_INFO, NULL, "Loading '%s' domain", domain_uuid );
+    Info ( __func__, "domain", domain_uuid, LOG_INFO, "Loading '%s' domain", domain_uuid );
 
     struct DOMAIN *domain = g_try_malloc0 ( sizeof(struct DOMAIN) );
     if (!domain)
-     { Info_new ( __func__, LOG_ERR, NULL, "Memory Error. Loading Failed" ); return; }
+     { Info ( __func__, "domain", domain_uuid, LOG_ALERT, "Memory Error. Loading Failed" ); return; }
 
-    pthread_mutexattr_t param;                                                                /* Creation du mutex de synchro */
-    pthread_mutexattr_init( &param );                                                         /* Creation du mutex de synchro */
-    pthread_mutexattr_setpshared( &param, PTHREAD_PROCESS_SHARED );
-    pthread_mutex_init( &domain->synchro, &param );
+    g_rw_lock_init ( &domain->Visuels_sync );
 
     domain->config = json_node_ref ( domaine_config );
-    g_tree_insert ( Global.domaines, domain_uuid, domain );                         /* Ajout dans l'arbre global des domaines */
+    domain->uuid = g_strdup ( domain_uuid );
+    Dls_monitor_init ( domain );
 
-    if (!DB_Pool_init ( domain ))                                          /* Activation de la connexion a la base de données */
-     { Info_new ( __func__, LOG_ERR, domain, "DB Connect failed. Domain loaded but DB Query will failed" );
-       return;
+    gboolean db_pool_ready = DB_Pool_init ( domain );                      /* Activation de la connexion a la base de données */
+    if (!db_pool_ready)
+     { Info ( __func__, "domain", domain->uuid, LOG_ERR,
+              "DB Connect failed. Domain loaded but DB Query will failed until restart" );
      }
-
-    if (strcasecmp ( domain_uuid, "master" ) )                                         /* si pas dans master -> domain normal */
-     { if (Json_get_int ( domain->config, "db_version" )==0)
-        { DOMAIN_create_domainDB ( domain );                                                           /* Création du domaine */
-          Json_node_add_int ( domain->config, "db_version", DOMAIN_DATABASE_VERSION );
-        }
+    if (!DB_Arch_Pool_init ( domain ))
+     { Info ( __func__, "domain", domain->uuid, LOG_ERR,
+              "DB Arch Connect failed. Archive queries will fail until restart" );
+     }
+    if (db_pool_ready && strcasecmp ( domain_uuid, "master" ) )             /* si pas dans master -> domain normal */
+     {
+       if (Json_get_int ( domain->config, "db_version" )==0)
+        { DOMAIN_create_domainDB ( domain );                                                           /* Création du domaine */ }
        DOMAIN_update_domainDB ( domain );
        VISUEL_Load_all ( domain );
        DB_Write ( DOMAIN_tree_get("master"), "GRANT SELECT ON TABLE master.icons TO '%s'@'%%'", domain_uuid );
        DB_Write ( DOMAIN_tree_get("master"), "GRANT SELECT ON TABLE master.icons_modes TO '%s'@'%%'", domain_uuid );
      }
 
-    Info_new ( __func__, LOG_NOTICE, domain, "Domain '%s' Loaded", domain_uuid );
+    g_rw_lock_writer_lock ( &Global.domaines_lock );
+    g_tree_insert ( Global.domaines, domain_uuid, domain );
+    g_rw_lock_writer_unlock ( &Global.domaines_lock );
+    Info ( __func__, "domain", domain->uuid, LOG_NOTICE, "Domain '%s' Loaded", domain_uuid );
   }
 /******************************************************************************************************************************/
 /* DOMAIN_Load_one_by_array: Charge un domaine en mémoire depuis la base de données                                           */
@@ -1686,17 +2568,17 @@
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_Load_all ( void )
-  { JsonNode *RootNode = Json_node_create();
+  { JsonNode *RootNode = Json_create();
     if (!RootNode)
-     { Info_new ( __func__, LOG_ERR, NULL, "Unable to load all Domains: Memory Error" );
+     { Info ( __func__, "domain", "master", LOG_ALERT, "Unable to load all Domains: Memory Error" );
        return;
      }
 
-    Info_new( __func__, LOG_INFO, NULL, "Loading All Domains" );
+    Info ( __func__, "domain", "master", LOG_INFO, "Loading All Domains" );
     DB_Read ( DOMAIN_tree_get("master"), RootNode, "domains", "SELECT * FROM domains" );
-    Json_node_foreach_array_element ( RootNode, "domains", DOMAIN_Load_one_by_array, NULL );
-    Info_new( __func__, LOG_INFO, NULL, "%d Domains loaded", Json_get_int ( RootNode, "nbr_domains" ) );
-    json_node_unref ( RootNode );
+    Json_foreach_array_element ( RootNode, "domains", DOMAIN_Load_one_by_array, NULL );
+    Info ( __func__, "domain", "master", LOG_INFO, "%d Domains loaded", Json_get_int ( RootNode, "nbr_domains" ) );
+    Json_unref ( RootNode );
   }
 /******************************************************************************************************************************/
 /* Libere_DB_SQL : Se deconnecte d'une base de données en parametre                                                           */
@@ -1705,10 +2587,12 @@
  static gboolean DOMAIN_Unload_one ( gpointer domain_uuid, gpointer value, gpointer user_data )
   { struct DOMAIN *domain = value;
     VISUEL_Unload_all ( domain );
+    Dls_monitor_end ( domain );
     DB_Pool_end ( domain );
-    pthread_mutex_destroy( &domain->synchro );
-    Info_new( __func__, LOG_INFO, domain, "Disconnected", domain_uuid );
-    g_free(domain_uuid);
+    g_rw_lock_clear ( &domain->Visuels_sync );
+    Info ( __func__, "domain", domain->uuid, LOG_INFO, "Disconnected", domain_uuid );
+    g_free(domain->uuid);
+    Json_unref ( domain->config );
     g_free(domain);
     return(FALSE);
   }
@@ -1717,11 +2601,14 @@
 /* Entrée: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_Unload_all( void )
-  { g_tree_foreach ( Global.domaines, DOMAIN_Unload_one, NULL );
-    g_tree_destroy ( Global.domaines );
-    Global.domaines = NULL;
-    Info_new( __func__, LOG_INFO, NULL, "All Domains are Disconnected" );
-  }
+   { if (!Global.domaines) return;
+     g_tree_foreach ( Global.domaines, DOMAIN_Unload_one, NULL );
+     g_rw_lock_writer_lock ( &Global.domaines_lock );
+     g_tree_destroy ( Global.domaines );
+     Global.domaines = NULL;
+     g_rw_lock_writer_unlock ( &Global.domaines_lock );
+     Info ( __func__, "domain", "master", LOG_INFO, "All Domains are Disconnected" );
+   }
 /******************************************************************************************************************************/
 /* DOMAIN_Archive_status_thread: Appelé une fois toutes les 10 minutes pour sauver le statut du domain                        */
 /* Entrée: le domaine                                                                                                         */
@@ -1730,7 +2617,7 @@
  static void DOMAIN_Archiver_status_thread ( struct DOMAIN *domain )
   { prctl(PR_SET_NAME, "W-ArchDomainSQL", 0, 0, 0 );
 
-    JsonNode *element = Json_node_create();
+    JsonNode *element = Json_create();
     if (!element) return;
     DB_Read ( domain, element, NULL, "SELECT * FROM domain_status" );
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
@@ -1752,81 +2639,64 @@
                    domain_uuid
                  );
 
-    JsonNode *arch = Json_node_create ();
-    if (!arch) { json_node_unref(element); return; }
+    JsonNode *arch = Json_create ();
+    if (!arch) { Json_unref(element); return; }
 
     struct timeval tv;
     gettimeofday( &tv, NULL );                                                                   /* On prend l'heure actuelle */
-    Json_node_add_string ( arch, "tech_id",   "SYS" );
-    Json_node_add_int    ( arch, "date_sec",  tv.tv_sec );
-    Json_node_add_int    ( arch, "date_usec", tv.tv_usec );
+    Json_add_int    ( arch, "date_sec",  tv.tv_sec );
+    Json_add_int    ( arch, "date_usec", tv.tv_usec );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_MOTIFS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_syns_motifs" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_syns_motifs" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_MOTIFS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_AGENTS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_agents" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_servers" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_SERVERS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_CLEANUP" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_cleanup" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_agents" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_AGENTS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_THREADS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_threads" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_cleanup" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_CLEANUP", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_HOT_ARCHIVES" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_hot_archives" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_hot_archives" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_HOT_ARCHIVES", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_COLD_ARCHIVES" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_cold_archives" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_cold_archives" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_COLD_ARCHIVES", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_DI" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_di" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_di" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_DI", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_DO" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_do" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_do" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_DO", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_AI" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_ai" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_ai" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_AI", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_AO" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_ao" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_ao" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_AO", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_ERROR" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_error" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_error" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_ERROR", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_DLS_MSGS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_msgs" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_msgs" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_DLS_MSGS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "NBR_LIGNE_DLS" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_lignes" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "nbr_dls_lignes" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "NBR_LIGNE_DLS", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "DLS_COMPIL_TIME" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "dls_compil_time" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_int ( element, "dls_compil_time" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "DLS_COMPIL_TIME", arch );
 
-    Json_node_add_string ( arch, "acronyme",  "ARCH_MAX_FRAG" );
-    Json_node_add_double ( arch, "valeur",    1.0*Json_get_double ( element, "arch_max_frag" ) );
-    ARCHIVE_Handle_one ( domain, arch );
+    Json_add_double ( arch, "valeur",    1.0*Json_get_double ( element, "arch_max_frag" ) );
+    ARCHIVE_Handle_one ( domain, "SYS", "ARCH_MAX_FRAG", arch );
 
-    json_node_unref(arch);
-    json_node_unref(element);
+    Json_unref(arch);
+    Json_unref(element);
     pthread_exit(0);
   }
 /******************************************************************************************************************************/
@@ -1841,7 +2711,7 @@
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
     if ( pthread_create( &TID, NULL, (void *)DOMAIN_Archiver_status_thread, domain ) )
-     { Info_new( __func__, LOG_ERR, domain, "Error while pthreading: %s", strerror(errno) ); }
+     { Info ( __func__, "domain", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
     return(FALSE); /* False = on continue */
   }
 /******************************************************************************************************************************/
@@ -1873,14 +2743,14 @@
 /******************************************************************************************************************************/
  void DOMAIN_GET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param )
   {
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "domain_uuid")) return;
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, url_param, "domain_uuid")) return;
 
     gchar         *domain_uuid   = Json_get_string ( url_param, "domain_uuid" );
     struct DOMAIN *search_domain = DOMAIN_tree_get ( domain_uuid );
     struct DOMAIN *master        = DOMAIN_tree_get ("master");
 
     if (!search_domain)
-     { Info_new ( __func__, LOG_WARNING, NULL, "%s: domain_uuid not found. Bad Request", path );
+     { Info ( __func__, "domain", "master", LOG_WARNING, "%s: domain_uuid not found. Bad Request", path );
        Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Domaine non trouvé", NULL );
        return;
      }
@@ -1893,13 +2763,16 @@
 
     gboolean retour = DB_Read ( master, RootNode, NULL,
                                 "SELECT d.domain_uuid, d.domain_name, d.date_create, d.image, d.domain_secret, "
-                                "d.debug_dls, d.audio_tech_id, d.git_repo_url, d.notif, g.access_level "
+                                "d.audio_tech_id, d.git_repo_url, d.notif_info, d.notif_warning, "
+                                "d.ia_provider, d.ia_model, g.access_level "
                                 "FROM domains AS d INNER JOIN users_grants AS g USING(domain_uuid) "
                                 "WHERE g.user_uuid = '%s' AND d.domain_uuid='%s'",
                                 Json_get_string ( token, "sub" ), Json_get_string ( search_domain->config, "domain_uuid" ) );
     retour &= DB_Read ( search_domain, RootNode, NULL, "SELECT libelle AS syn_main_libelle FROM syns WHERE syn_id=1" );
-                              
-    Json_node_add_string ( RootNode, "api_url", Json_get_string ( Global.config, "api_url" ) );
+
+    Json_add_bool ( RootNode, "has_mistral_api_key", Json_get_string ( search_domain->config, "mistral_api_key" ) &&
+                                                    *Json_get_string ( search_domain->config, "mistral_api_key" ) );
+    Json_add_string ( RootNode, "api_url", Json_get_string ( Global.config, "api_url" ) );
 
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
@@ -1910,18 +2783,13 @@
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "domain_uuid"))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "domain_name"))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "debug_dls"))     return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "notif"))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_tech_id")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "git_repo_url"))  return;
+  { if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "domain_uuid")) return;
 
-    gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
+    gchar *domain_uuid           = Json_get_string ( request, "domain_uuid" );
     struct DOMAIN *target_domain = DOMAIN_tree_get ( domain_uuid );
 
     if (!target_domain)
-     { Info_new ( __func__, LOG_WARNING, NULL, "%s: domain_uuid does not exists or not connected. Bad Request", path );
+     { Info ( __func__, "domain", "master", LOG_WARNING, "%s: domain_uuid does not exists or not connected. Bad Request", path );
        Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Domaine non trouvé", NULL );
        return;
      }
@@ -1929,61 +2797,132 @@
     if (!Http_is_authorized ( target_domain, token, path, msg, 8 )) return;
     Http_print_request ( target_domain, token, path );
 
-    gchar *domain_name     = Normaliser_chaine ( Json_get_string ( request, "domain_name" ) );
-    gchar *notif           = Normaliser_chaine ( Json_get_string ( request, "notif" ) );
-    gchar *audio_tech_id   = Normaliser_chaine ( Json_get_string ( request, "audio_tech_id" ) );
-    gchar *git_repo_url    = Normaliser_chaine ( Json_get_string ( request, "git_repo_url" ) );
-    gboolean debug_dls     = Json_get_bool ( request, "debug_dls" );
+    gboolean retour = TRUE;
 
-    gboolean retour = DB_Write ( DOMAIN_tree_get ("master"),
-                                 "UPDATE domains SET domain_name='%s', notif='%s', debug_dls=%d, "
-                                 "audio_tech_id=UPPER('%s'), git_repo_url='%s' "
-                                 "WHERE domain_uuid='%s'",
-                                 domain_name, notif, debug_dls, audio_tech_id, git_repo_url, domain_uuid );
-    g_free(domain_name);
-    g_free(notif);
-    g_free(audio_tech_id);
-    g_free(git_repo_url);
+    if (Json_has_member ( request, "domain_name" ))
+     { gchar *domain_name = Normaliser_chaine ( Json_get_string ( request, "domain_name" ) );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET domain_name='%s' WHERE domain_uuid='%s'",
+                            domain_name, domain_uuid );
+       g_free(domain_name);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "domain_name", Json_get_string ( request, "domain_name" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "domain_name set to '%s'",
+                   Json_get_string ( request, "domain_name" ) );
+     }
+
+    if (Json_has_member ( request, "notif_info" ))
+     { gchar *notif_info = Normaliser_chaine ( Json_get_string ( request, "notif_info" ) );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET notif_info='%s' WHERE domain_uuid='%s'",
+                            notif_info, domain_uuid );
+       g_free(notif_info);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "notif_info", Json_get_string ( request, "notif_info" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "notif_info set to '%s'",
+                   Json_get_string ( request, "notif_info" ) );
+     }
+
+    if (Json_has_member ( request, "notif_warning" ))
+     { gchar *notif_warning = Normaliser_chaine ( Json_get_string ( request, "notif_warning" ) );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET notif_warning='%s' WHERE domain_uuid='%s'",
+                            notif_warning, domain_uuid );
+       g_free(notif_warning);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "notif_warning", Json_get_string ( request, "notif_warning" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "notif_warning set to '%s'",
+                   Json_get_string ( request, "notif_warning" ) );
+     }
+
+    if (Json_has_member ( request, "audio_tech_id" ))
+     { gchar *audio_tech_id = Normaliser_chaine ( Json_get_string ( request, "audio_tech_id" ) );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET audio_tech_id=UPPER('%s') WHERE domain_uuid='%s'",
+                            audio_tech_id, domain_uuid );
+       g_free(audio_tech_id);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "audio_tech_id", Json_get_string ( request, "audio_tech_id" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "audio_tech_id set to '%s'",
+                   Json_get_string ( request, "audio_tech_id" ) );
+     }
+
+    if (Json_has_member ( request, "git_repo_url" ))
+     { gchar *git_repo_url = Normaliser_chaine ( Json_get_string ( request, "git_repo_url" ) );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET git_repo_url='%s' WHERE domain_uuid='%s'",
+                            git_repo_url, domain_uuid );
+       g_free(git_repo_url);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "git_repo_url", Json_get_string ( request, "git_repo_url" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "git_repo_url set to '%s'",
+                   Json_get_string ( request, "git_repo_url" ) );
+     }
 
     if (Json_has_member ( request, "syn_main_libelle" ))
      { gchar *syn_main_libelle = Normaliser_chaine ( Json_get_string ( request, "syn_main_libelle" ) );
        retour &= DB_Write ( target_domain, "UPDATE syns SET libelle='%s' WHERE syn_id=1", syn_main_libelle );
        g_free(syn_main_libelle);
+       if (!retour) { Http_Send_json_response ( msg, retour, target_domain->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "syn_main_libelle", Json_get_string ( request, "syn_main_libelle" ) );
+       Audit_log ( target_domain, token, "DOMAIN", "syn_main_libelle set to '%s'",
+                   Json_get_string ( request, "syn_main_libelle" ) );
      }
 
     if (Json_has_member ( request, "git_repo_token" ))
      { gchar *git_repo_token = Json_get_string ( request, "git_repo_token" );
        if (strlen(git_repo_token))
-        { gchar *git_repo_token_safe = Normaliser_chaine ( Json_get_string ( request, "git_repo_token" ) );
+        { gchar *git_repo_token_safe = Normaliser_chaine ( git_repo_token );
           retour &= DB_Write ( DOMAIN_tree_get ("master"),
-                               "UPDATE domains SET git_repo_token='%s' "
-                               "WHERE domain_uuid='%s'", git_repo_token_safe, domain_uuid );
+                               "UPDATE domains SET git_repo_token='%s' WHERE domain_uuid='%s'",
+                               git_repo_token_safe, domain_uuid );
           g_free(git_repo_token_safe);
-          Json_node_add_string ( target_domain->config, "git_repo_token", Json_get_string ( request, "git_repo_token" ) );
+          if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+          Json_add_string ( target_domain->config, "git_repo_token", git_repo_token );
+          Audit_log ( target_domain, token, "DOMAIN", "git_repo_token updated" );
         }
      }
 
     if (Json_has_member ( request, "mistral_api_key" ))
      { gchar *mistral_api_key = Json_get_string ( request, "mistral_api_key" );
        if (strlen(mistral_api_key))
-        { gchar *mistral_api_key_safe = Normaliser_chaine ( Json_get_string ( request, "mistral_api_key" ) );
+        { gchar *mistral_api_key_safe = Normaliser_chaine ( mistral_api_key );
           retour &= DB_Write ( DOMAIN_tree_get ("master"),
-                               "UPDATE domains SET mistral_api_key='%s' "
-                               "WHERE domain_uuid='%s'", mistral_api_key_safe, domain_uuid );
+                               "UPDATE domains SET mistral_api_key='%s' WHERE domain_uuid='%s'",
+                               mistral_api_key_safe, domain_uuid );
           g_free(mistral_api_key_safe);
-          Json_node_add_string ( target_domain->config, "mistral_api_key", Json_get_string ( request, "mistral_api_key" ) );
+          if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+          Json_add_string ( target_domain->config, "mistral_api_key", mistral_api_key );
+          Audit_log ( target_domain, token, "DOMAIN", "mistral_api_key updated" );
         }
      }
-                                                                                         /* Recopie en live dans la structure */
-    Json_node_add_string ( target_domain->config, "domain_name",   Json_get_string ( request, "domain_name" ) );
-    Json_node_add_string ( target_domain->config, "git_repo_url",  Json_get_string ( request, "git_repo_url" ) );
-    Json_node_add_string ( target_domain->config, "audio_tech_id", Json_get_string ( request, "audio_tech_id" ) );
-    Json_node_add_bool   ( target_domain->config, "debug_dls",     debug_dls );
 
-    if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
-    Audit_log ( target_domain, token, "DOMAIN", "Domain '%s' updated (name='%s', debug_dls=%d)",
-                Json_get_string ( request, "domain_uuid" ), Json_get_string ( request, "domain_name" ),
-                Json_get_bool ( request, "debug_dls" ) );
+    if (Json_has_member ( request, "ia_provider" ))
+     { gchar *ia_provider = Json_get_string ( request, "ia_provider" );
+       if (!ia_provider || (strcmp(ia_provider, "mistral") && strcmp(ia_provider, "ollama")))
+        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Unsupported IA provider", NULL ); return; }
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET ia_provider='%s' WHERE domain_uuid='%s'",
+                            ia_provider, domain_uuid );
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "ia_provider", ia_provider );
+       Audit_log ( target_domain, token, "DOMAIN", "IA provider set to '%s'", ia_provider );
+     }
+
+    if (Json_has_member ( request, "ia_model" ))
+     { gchar *ia_model = Json_get_string ( request, "ia_model" );
+      if (!IA_Valider_ia_model ( ia_model ))
+        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid IA model", NULL ); return; }
+       gchar *ia_model_safe = Normaliser_chaine ( ia_model );
+       retour &= DB_Write ( DOMAIN_tree_get ("master"),
+                            "UPDATE domains SET ia_model='%s' WHERE domain_uuid='%s'",
+                            ia_model_safe, domain_uuid );
+       g_free(ia_model_safe);
+       if (!retour) { Http_Send_json_response ( msg, retour, DOMAIN_tree_get("master")->mysql_last_error, NULL ); return; }
+       Json_add_string ( target_domain->config, "ia_model", ia_model );
+       Audit_log ( target_domain, token, "DOMAIN", "IA model updated" );
+     }
+
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain changed", NULL );
   }
 /******************************************************************************************************************************/
@@ -1995,8 +2934,7 @@
   {
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
-    /* ToDo : vérif le num max de domaine autorisé */
-    /*if (!Http_is_authorized ( NULL, token, path, msg, 6 )) return;*/
+      /* ToDo : vérif le num max de domaine autorisé */
     Http_print_request ( NULL, token, path );
 
     gchar new_domain_uuid[37];
@@ -2020,6 +2958,7 @@
                         "INSERT INTO users_grants SET domain_uuid = '%s', user_uuid='%s', access_level='9' ",
                         new_domain_uuid, Json_get_string ( token, "sub" ) );
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
+    DB_Cache_invalidate ( master );
 
 /************************************************** Create new domain database ************************************************/
     retour = DB_Write ( master, "CREATE DATABASE `%s` CHARACTER SET 'utf8' COLLATE 'utf8_unicode_ci'", new_domain_uuid );
@@ -2031,8 +2970,10 @@
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
 
 /************************************************** Create new arch database si les serveurs SGBD sont différents *************/
-    if ( strcmp ( Json_get_string ( Global.config, "db_hostname" ), Json_get_string ( Global.config, "db_arch_hostname" ) ) ||
-         Json_get_int ( Global.config, "db_port" ) != Json_get_int ( Global.config, "db_arch_port" )
+    if ( Json_has_member ( Global.config, "db_arch_hostname" ) &&
+          ( strcasecmp ( Json_get_string ( Global.config, "db_hostname" ), Json_get_string ( Global.config, "db_arch_hostname" ) )
+            || Json_get_int ( Global.config, "db_port" ) != Json_get_int ( Global.config, "db_arch_port" )
+          )
        )
      { retour = DB_Arch_Write ( master, "CREATE DATABASE `%s` CHARACTER SET 'utf8' COLLATE 'utf8_unicode_ci'", new_domain_uuid );
        if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
@@ -2043,22 +2984,32 @@
      }
 
 /************************************************** Load new domain ***********************************************************/
-    JsonNode *RootNode = Json_node_create ();
-    if (!RootNode) return;
+    JsonNode *RootNode = Json_create ();
+    if (!RootNode) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory allocation failed", NULL ); return; }
+
     retour = DB_Read ( master, RootNode, NULL, "SELECT * FROM domains WHERE domain_uuid='%s'", new_domain_uuid );
-    if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); json_node_unref(RootNode); return; }
+    if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); Json_unref(RootNode); return; }
+    if (!Json_has_member ( RootNode, "domain_uuid" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Created domain not found", NULL ); Json_unref(RootNode); return; }
 
     DOMAIN_Load_one ( RootNode );
-    MQTT_Allow_one_domain ( DOMAIN_tree_get ( new_domain_uuid ) );
+    struct DOMAIN *new_domain = DOMAIN_tree_get ( new_domain_uuid );
+    if (new_domain)
+     { MQTT_Allow_one_domain ( new_domain );
 
-    JsonNode *Response = Http_json_node_create ( msg );
-    Json_node_add_string ( Response, "domain_uuid", Json_get_string ( RootNode, "domain_uuid" ) );
-    Json_node_add_string ( Response, "domain_name", Json_get_string ( RootNode, "domain_name" ) );
-    json_node_unref(RootNode);
+       JsonNode *Response = Http_json_node_create ( msg );
+       if (Response)
+        { Json_add_string ( Response, "domain_uuid", Json_get_string ( RootNode, "domain_uuid" ) );
+          Json_add_string ( Response, "domain_name", Json_get_string ( RootNode, "domain_name" ) );
+          Info ( __func__, "domain", "master", LOG_NOTICE, "Domain '%s' created", new_domain_uuid );
+          Audit_log ( new_domain, token, "DOMAIN", "Domain '%s' created", new_domain_uuid );
+          Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain created", Response );
+        }
+       else Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory allocation failed", NULL );
+      }
+    else Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Created domain not found", NULL );
 
-    Info_new ( __func__, LOG_NOTICE, NULL, "Domain '%s' created", new_domain_uuid );
-    Audit_log ( DOMAIN_tree_get ( new_domain_uuid ), token, "DOMAIN", "Domain '%s' created", new_domain_uuid );
-    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain created", Response );
+    Json_unref(RootNode);
   }
 /******************************************************************************************************************************/
 /* DOMAIN_TRANSFER_request_post: Transfert un domain                                                                          */
@@ -2066,7 +3017,7 @@
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_TRANSFER_request_post ( JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( NULL, path, msg, request, "domain_uuid")) return;
+  { if (Http_fail_if_invalid_uuid ( NULL, path, msg, request, "domain_uuid")) return;
     if (Http_fail_if_has_not ( NULL, path, msg, request, "new_owner_email"))    return;
 
     gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
@@ -2074,7 +3025,7 @@
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
     if (!target_domain)
-     { Info_new ( __func__, LOG_WARNING, NULL, "%s: target_domain not found.", path );
+     { Info ( __func__, "domain", "master", LOG_WARNING, "%s: target_domain not found.", path );
        Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Domaine non trouvé", NULL );
        return;
      }
@@ -2103,9 +3054,10 @@
                         Json_get_string ( RootNode, "new_user_uuid" ), domain_uuid );
 
     retour &= DB_Write ( master,
-                        "DELETE FROM users_grants WHERE user_uuid='%s', domain_uuid='%s'",
+                        "DELETE FROM users_grants WHERE user_uuid='%s' AND domain_uuid='%s'",
                         Json_get_string ( token, "sub" ), domain_uuid );
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
+    DB_Cache_invalidate ( master );
     Audit_log ( target_domain, token, "DOMAIN", "Domain '%s' ownership transferred to '%s'",
                 domain_uuid, Json_get_string ( request, "new_owner_email" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
@@ -2116,13 +3068,13 @@
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_DELETE_request ( JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( NULL, path, msg, request, "domain_uuid")) return;
+  { if (Http_fail_if_invalid_uuid ( NULL, path, msg, request, "domain_uuid")) return;
 
     gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
     struct DOMAIN *target_domain = DOMAIN_tree_get ( domain_uuid );
 
     if (!target_domain)
-     { Info_new ( __func__, LOG_WARNING, NULL, "%s: domain_uuid does not exists or not connected. Bad Request", path );
+     { Info ( __func__, "domain", "master", LOG_WARNING, "%s: domain_uuid does not exists or not connected. Bad Request", path );
        Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "target_domain does not exists", NULL );
        return;
      }
@@ -2133,6 +3085,7 @@
     struct DOMAIN *master = DOMAIN_tree_get ("master");
     gboolean retour = DB_Write ( master, "DELETE FROM domains WHERE domain_uuid='%s'", domain_uuid );
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
+    DB_Cache_invalidate ( master );
 
     Audit_log ( target_domain, token, "DOMAIN", "Domain '%s' deleted", domain_uuid );
 
@@ -2155,7 +3108,7 @@
        if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
      }
 
-    Info_new ( __func__, LOG_NOTICE, NULL, "Domain '%s' deleted", domain_uuid );
+    Info ( __func__, "domain", "master", LOG_NOTICE, "Domain '%s' deleted", domain_uuid );
 
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain deleted", NULL );
   }
@@ -2165,7 +3118,7 @@
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DOMAIN_SET_IMAGE_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "domain_uuid")) return;
+  { if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "domain_uuid")) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "image"))       return;
 
     gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
@@ -2173,7 +3126,7 @@
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
     if (!target_domain)
-     { Info_new ( __func__, LOG_WARNING, NULL, "%s: domain_uuid does not exists or not connected. Bad Request", path );
+     { Info ( __func__, "domain", "master", LOG_WARNING, "%s: domain_uuid does not exists or not connected. Bad Request", path );
        Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "target domain does not exists", NULL );
        return;
      }
@@ -2192,6 +3145,25 @@
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, NULL );
   }
 /******************************************************************************************************************************/
+/* DOMAIN_CACHE_FLUSH_request_post: Invalide l'ensemble du cache DB du domaine et remet à zéro ses compteurs                   */
+/* Entrée: Les paramètres libsoup                                                                                             */
+/* Sortie: néant                                                                                                              */
+/******************************************************************************************************************************/
+ void DOMAIN_CACHE_FLUSH_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+  { if (!Http_is_authorized ( domain, token, path, msg, 8 )) return;
+    Http_print_request ( domain, token, path );
+
+    DB_Cache_invalidate ( domain );
+    g_atomic_int_set ( &domain->cache_hits,   0 );
+    g_atomic_int_set ( &domain->cache_misses, 0 );
+    g_atomic_int_set ( &domain->cache_errors, 0 );
+
+    Audit_log ( domain, token, "DOMAIN", "Cache flushed" );
+    Info ( __func__, "domain", domain->uuid, LOG_NOTICE, "Domain cache flushed, generation is now '%llu'",
+           (unsigned long long)__atomic_load_n ( &domain->cache_generation, __ATOMIC_RELAXED ) );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Domain cache flushed", NULL );
+  }
+/******************************************************************************************************************************/
 /* DOMAIN_STATUS_request_post: Appelé depuis libsoup pour l'URI domain_status                                                 */
 /* Entrée: Les paramètres libsoup                                                                                             */
 /* Sortie: néant                                                                                                              */
@@ -2203,14 +3175,28 @@
     struct DOMAIN *master = DOMAIN_tree_get ("master");
 
     JsonNode *RootNode = Http_json_node_create (msg);
-    if (!RootNode) return;
+    if (!RootNode) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory allocation failed, RootNode is NULL", NULL ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, NULL, "SELECT * FROM domain_status" );
+    if (!retour) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "DB_Read failed", RootNode ); return; }
+
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
+    if (!domain_uuid) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Domain_uuid not found", RootNode ); return; }
+
     retour &= DB_Read ( master, RootNode, NULL,
                         "SELECT COUNT(*) AS nbr_users FROM users_grants WHERE domain_uuid='%s'", domain_uuid );
 
-    Json_node_add_int    ( RootNode, "nbr_visuels", domain->Nbr_visuels );
+    Json_add_int ( RootNode, "nbr_visuels", VISUEL_get_count ( domain ) );
+
+    gint cache_hits   = g_atomic_int_get ( &domain->cache_hits );
+    gint cache_misses = g_atomic_int_get ( &domain->cache_misses );
+    Json_add_int ( RootNode, "cache_hits",       cache_hits );
+    Json_add_int ( RootNode, "cache_misses",     cache_misses );
+    Json_add_int ( RootNode, "cache_errors",     g_atomic_int_get ( &domain->cache_errors ) );
+    Json_add_int ( RootNode, "cache_generation", domain->cache_generation );
+    Json_add_double ( RootNode, "cache_hit_ratio",
+                      (cache_hits + cache_misses) ? (100.0 * cache_hits) / (cache_hits + cache_misses) : 0.0 );
+
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, RootNode );
   }
@@ -2247,14 +3233,14 @@
 
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
-    Info_new( __func__, LOG_NOTICE, domain, "Starting DOMAIN_Daily_update" );
+    Info ( __func__, "domain", domain->uuid, LOG_NOTICE, "Starting DOMAIN_Daily_update" );
 
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 0, "
                        "requete=\"UPDATE histo_msgs "
                        "LEFT JOIN msgs ON histo_msgs.tech_id = msgs.tech_id AND histo_msgs.acronyme = msgs.acronyme "
                        "SET date_fin=NOW() WHERE histo_msgs.date_fin IS NULL AND msgs.tech_id IS NULL\"" );
 
-    Info_new( __func__, LOG_INFO, domain, "DOMAIN_Daily_update done" );
+    Info ( __func__, "domain", domain->uuid, LOG_INFO, "DOMAIN_Daily_update done" );
     return(FALSE); /* False = on continue */
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

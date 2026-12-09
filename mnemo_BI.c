@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* Mnemo_BI.c        Déclaration des fonctions pour la gestion des booleans                                                   */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                24.06.2019 22:07:06 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                24.06.2019 22:07:06 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * mnemo_BI.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,16 +38,14 @@
  gboolean Mnemo_auto_create_BI ( struct DOMAIN *domain, gboolean deletable, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gint groupe )
   {
 /******************************************** Préparation de la base du mnemo *************************************************/
-    gchar *acro = Normaliser_chaine ( acronyme );                                            /* Formatage correct des chaines */
-    if ( !acro )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for acronyme." );
+    if (!String_is_valid_acronyme ( acronyme ))
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Invalid acronyme '%s'", (acronyme ? acronyme : "null") );
        return(FALSE);
      }
 
     gchar *libelle = Normaliser_chaine ( libelle_src );                                      /* Formatage correct des chaines */
     if ( !libelle )
-     { Info_new ( __func__, LOG_ERR, domain, "Normalize error for libelle." );
-       g_free(acro);
+     { Info ( __func__, "mnemo", domain->uuid, LOG_ERR, "Normalize error for libelle." );
        return(FALSE);
      }
 
@@ -55,9 +53,8 @@
                                  "INSERT INTO mnemos_BI SET used=1,"
                                  "deletable='%d', tech_id='%s', acronyme='%s', libelle='%s', groupe='%d' "
                                  "ON DUPLICATE KEY UPDATE used=1, libelle=VALUES(libelle), groupe=VALUES(groupe)",
-                                  deletable, tech_id, acro, libelle, groupe );
+                                  deletable, tech_id, acronyme, libelle, groupe );
     g_free(libelle);
-    g_free(acro);
 
     return (retour);
   }
@@ -70,10 +67,16 @@
   { if ( !Json_has_member ( element, "tech_id" ) ) return;
     if ( !Json_has_member ( element, "acronyme" ) ) return;
     if ( !Json_has_member ( element, "etat" ) ) return;
+    gchar *tech_id  = Json_get_string ( element, "tech_id" );
+    gchar *acronyme = Json_get_string ( element, "acronyme" );
+    if (! (String_is_valid_tech_id ( tech_id ) && String_is_valid_acronyme ( acronyme )) )
+     { Info ( __func__, "mnemo", domain->uuid, LOG_WARNING, "Invalid tech_id/acronyme '%s:%s', dropping",
+              (tech_id ? tech_id : "null"), (acronyme ? acronyme : "null") );
+       return;
+     }
     DB_Write ( domain, "UPDATE mnemos_BI as m SET etat='%d' "
                        "WHERE m.tech_id='%s' AND m.acronyme='%s';",
-                       Json_get_bool ( element, "etat" ),
-                       Json_get_string ( element, "tech_id" ), Json_get_string( element, "acronyme" ) );
+                       Json_get_bool ( element, "etat" ), tech_id, acronyme );
   }
 /******************************************************************************************************************************/
 /* Mnemo_sauver_un_BI_by_array: Sauve un bistable en base de données                                                          */

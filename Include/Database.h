@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* Include/Database.h           Gestion des bases de données des domaines                                                     */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                19.02.2022 20:58:34 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                19.02.2022 20:58:34 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * Database.h
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,6 +29,14 @@
   #define _DB_H_
 
  #include <mysql.h>
+
+/*********************************** Durées de rétention du cache DB **************************************/
+/* Référentiels quasi immuables (icones, packages DLS, zones audio)                                       */
+ #define DB_CACHE_TTL_STATIC   600
+/* Configuration métier modifiable depuis la console (synoptiques, mnemoniques, messages...)              */
+ #define DB_CACHE_TTL_CONFIG    30
+/* Données semi-dynamiques à fort trafic                                                                  */
+ #define DB_CACHE_TTL_SHORT     10
 
 /************************************* Prototypes de fonctions ********************************************/
  extern gchar *Normaliser_chaine( gchar *pre_comment );

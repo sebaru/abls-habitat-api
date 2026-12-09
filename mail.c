@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* mail.c        Fonctions d'envoi de mail aux utilisateurs                                                                   */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                16.02.2022 09:42:50 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                16.02.2022 09:42:50 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * mail.c
  * This file is part of Watchdog
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -72,7 +72,7 @@
     g_snprintf( fichier, sizeof(fichier), "/tmp/ABLSAPIMail_XXXXXX" );
     fd = mkstemp ( fichier );
     if (fd==-1)
-     { Info_new( __func__, LOG_ERR, NULL, "Mkstemp failed for '%s', '%s': %s", sujet, dest, strerror(errno) );
+     { Info ( __func__, "mail", "master", LOG_ERR, "Mkstemp failed for '%s', '%s': %s", sujet, dest, strerror(errno) );
        return(FALSE);
      }
 
@@ -84,25 +84,25 @@
                                         "\n", sujet, dest );
 
     if (write ( fd, chaine, strlen(chaine) ) < 0)
-     { Info_new( __func__, LOG_ERR, NULL, "%s: writing smtp header failed for '%s', '%s'", sujet, dest );
+     { Info ( __func__, "mail", "master", LOG_ERR, "%s: writing smtp header failed for '%s', '%s'", sujet, dest );
        close(fd);
        return(FALSE);
      }
 
     if (write ( fd, mail_header, strlen(mail_header) ) < 0)
-     { Info_new( __func__, LOG_ERR, NULL, "%s: writing mail header failed for '%s', '%s'", sujet, dest );
+     { Info ( __func__, "mail", "master", LOG_ERR, "%s: writing mail header failed for '%s', '%s'", sujet, dest );
        close(fd);
        return(FALSE);
      }
 
     if (write ( fd, body, strlen(body) ) < 0)
-     { Info_new( __func__, LOG_ERR, NULL, "Writing body failed for '%s', '%s'", sujet, dest );
+     { Info ( __func__, "mail", "master", LOG_ERR, "Writing body failed for '%s', '%s'", sujet, dest );
        close(fd);
        return(FALSE);
      }
 
     if (write ( fd, mail_footer, strlen(mail_footer) ) < 0)
-     { Info_new( __func__, LOG_ERR, NULL, "%s: writing mail footer failed for '%s', '%s'", sujet, dest );
+     { Info ( __func__, "mail", "master", LOG_ERR, "%s: writing mail footer failed for '%s', '%s'", sujet, dest );
        close(fd);
        return(FALSE);
      }
@@ -112,7 +112,7 @@
     g_snprintf ( commande, sizeof(commande), "cat %s | msmtp -t", fichier );
     system(commande);
     unlink(fichier);
-    Info_new( __func__, LOG_NOTICE, NULL, "Mail '%s' sent to '%s'", sujet, dest );
+    Info ( __func__, "mail", "master", LOG_NOTICE, "Mail '%s' sent to '%s'", sujet, dest );
     return(TRUE);
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

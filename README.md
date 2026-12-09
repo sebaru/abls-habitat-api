@@ -21,3 +21,131 @@ and [Abls-Habitat Agent](https://github.com/sebaru/abls-habitat-agent).
 Main Goal is to separate things in my legacy Watchdog project and be able to simplify each components.
 
 Maybe one of you may help if interested.
+
+## DLS compilation pool
+
+`dls_compil_pool_thread_nbr` configures the number of workers shared by all
+`POST /dls/compil_all` requests. It must be a positive integer and defaults to
+the number of logical processors. The pool uses an unlimited task queue.
+Single-plugin and rename-triggered compilations do not use this pool. The same
+plugin can be compiled concurrently through these paths and the shared pool;
+each compilation reads its own source. Database writes, including saving the
+source and result and cleaning up mnemonics and motifs, remain shared between
+concurrent compilations and are not isolated.
+
+`POST /dls/compil_all` returns once the selected plugins have been queued, not
+when their compilations have finished. The existing access-level and optional
+`dls_package_id` filters are preserved. If submitting a task fails, the request
+returns HTTP 500, but tasks already queued may still run. Compilation results
+are logged for each plugin. `GET /status` exposes `dls_compil_pool_thread_nbr`,
+`dls_compil_pool_queued`, and `dls_compil_pool_busy`. It requires an authenticated
+user with access level 6 or higher in the domain identified by the
+`X-ABLS-DOMAIN` header. Use `GET /ping` for unauthenticated health checks.
+On shutdown the API waits for queued and running pool tasks before disconnecting
+MQTT and the domains.
+
+## DLS compilation dry run
+
+`POST /dls/compil` accepts `"dry_run": true` to parse a source without saving it
+or updating compilation metadata, mnemonics, parameters, mappings, or motifs.
+The response contains the usual syntax diagnostics and `"dry_run": true`.
+When `sourcecode` is supplied, that draft is checked even if the plugin uses a
+package. The dry run does not commit to Git or send reload/remap messages; it
+still reads the plugin configuration, parameters, and dictionary entries
+needed for validation. Omitting `dry_run` preserves the normal compilation
+behavior.
+
+## IA assistant
+
+`POST /assistant/chat` (access level 6) is the single IA assistant endpoint. It
+takes `{"context": {"type": ...}, "message": ..., "history": [...]}` and streams the
+configured provider's answer as Server-Sent Events (`delta`, `done`, `error`, plus
+`: ping` comments). Errors raised before the first event are plain JSON. With
+Ollama, only one generation runs at a time; other requests get 429.
+
+`GET /assistant/status` (access level 6) returns the effective provider for the
+domain as `{"ia_provider", "ia_model", "ia_configured"}`, with the default model
+applied when none is configured. `ia_configured` is false when Mistral is
+selected without an API key. The console uses it to show which provider and
+model will receive assistant requests.
+
+The context depends on the console page the assistant was opened from:
+
+| `context.type` | Extra fields | Data sent to the model | Allowed results |
+|---|---|---|---|
+| `dls_editor` | `tech_id`, `sourcecode`, `errorlog` (optional) | the module's current draft, recent compile errors, accessible synoptic pages (up to 200) | full source, DLS actions on this module only |
+| `dls_list` | none | DLS modules accessible to the user (up to 400, with page and enable state), accessible synoptic pages (up to 200) | DLS actions on any listed module |
+| `general` | none | none | text only |
+
+An unknown or missing type gives 400. A `dls_editor` module that does not exist or
+whose synoptic is above the user's level gives 404.
+
+The final `done` event always carries `reply`, `sourcecode` and `action`:
+
+- `sourcecode` is the last `` ```dls-source `` block. Failing that, the largest
+  fenced block in any language is taken as a full source only if it is at least
+  half the length of the current draft, so a short snippet quoted in an explanation
+  is never proposed. Fences may be indented or in upper case. The extracted block is
+  removed from `reply`.
+- `action` is `null` when the model proposes nothing. Otherwise it is a validated
+  action, completed from the database. Actions are declared in the `IA_ACTIONS`
+  table in `ia.c`, which also builds the prompt for each context:
+
+  | `action` | Proposal | Returned fields | Endpoint called by the console |
+  |---|---|---|---|
+  | `dls_rename` | `old_tech_id`, `new_tech_id` | `old_tech_id`, `new_tech_id`, `shortname`, `name` | `POST /dls/rename` |
+  | `dls_enable` | `tech_id`, `enable` (JSON boolean) | `tech_id`, `shortname`, `name`, `enable` | `POST /dls/enable` |
+  | `dls_restart` | `tech_id` | `tech_id`, `shortname`, `name` | `POST /dls/restart` |
+  | `dls_set` | `tech_id`, at least one of `shortname`, `name`, `page` | `dls_id`, `tech_id`, `package`, `syn_id`, `page`, `shortname`, `name`, plus `old_page`, `old_shortname`, `old_name` | `POST /dls/set` (recompiles the module) |
+
+- A proposal that cannot be applied gives `action: null` plus `action_error`.
+  This covers an action unknown or not allowed on the page, an invalid tech_id,
+  another module than the open one, a module that is missing or inaccessible, and
+  the per-action checks: renaming `SYS` or to an existing tech_id, disabling `SYS`,
+  a module already in the requested state, a `dls_set` that changes nothing, empty
+  or too long values, or a page that is unknown or above the user's level.
+
+The model never executes anything. The console shows the source as a draft in the
+editor, and asks for confirmation before calling the regular endpoint, which
+checks permissions again.
+
+`POST /dls/rename`, `POST /dls/enable` and `POST /dls/restart` return 404 when the
+module does not exist, and 403 when its synoptic's access level is higher than the
+user's. `POST /dls/enable` also returns 400 when `enable` is not a boolean and 403
+when disabling `SYS`. When editing a module, `POST /dls/set` returns 403 for a
+module or target synoptic above the user's level, and 404 for an unknown synoptic.
+
+## Log facilities
+
+`GET /log/facility/list` lists the domain's facility catalogue. It requires
+domain access level 6 and returns `log_facilities`, sorted by name, with
+`log_facility_id` (integer) and `log_facility` (string), plus
+`nbr_log_facilities`. The catalogue covers the workspace's API, agents and
+libraries; the legacy `SRC` project is excluded. Existing catalogue entries
+and identifiers are preserved when adding missing facilities.
+
+Schema version 124 clears all rows in `agent_log_facilities` and renames its
+`log_facility` column to `log_facility_id`, an integer foreign key referencing
+`log_facilities.log_facility_id`. The table name `log_facilities` is unchanged.
+Existing per-facility debug selections must be configured again after the
+migration; agent log levels are unchanged.
+
+`POST /run/agent/config` continues to return facility names as
+`log_facilities: [{"log_facility": "http"}]`, or an empty array when none are
+selected. Running agents apply updated selections on their next configuration
+load. No agent-side protocol change is required.
+
+## Legacy register voice mappings
+
+Domain schema version 130 permanently drops `map_question_vocale` and
+`map_reponse_vocale` from `mnemos_REGISTRE`. There is no data export or reverse
+migration. These keys are no longer returned by `GET /mnemos/list?classe=R`,
+`GET /dls/monitor?classe=REGISTRE`, or `GET /run/dls/load`. The other register
+fields, Whisper transcription, and `_COMMAND_TEXT` mappings are unchanged.
+
+## Watchdog rising-edge memory
+
+Domain schema version 131 adds `etat` to `mnemos_WATCHDOG`. DLS agents send it
+with `restant` in `POST /run/mnemos/save`, and `GET /run/dls/load` returns it so
+the rising-edge memory survives plugin reloads and agent restarts. Agents that
+omit `etat` save it as `false`.

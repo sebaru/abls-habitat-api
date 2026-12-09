@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* TraductionDLS/ligne.y        Définitions des ligne dls DLS                                                                 */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                    jeu. 24 juin 2010 19:37:44 CEST */
+/* Projet Abls-Habitat                   Gestion d'habitat                                    jeu. 24 juin 2010 19:37:44 CEST */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * lignes.y
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -64,7 +64,7 @@
 %token <val>    T_MODE T_COLOR CLIGNO T_RESET T_RW T_MULTI T_LIBELLE T_GROUPE T_UNITE T_FORME T_DEBUG T_DISABLE
 %token <val>    T_PID T_KP T_KI T_KD T_INPUT T_OUTPUT
 %token <val>    T_EXP T_ARCSIN T_ARCTAN T_ARCCOS T_SIN T_TAN T_COS
-%token <val>    T_DAA T_DMINA T_DMAXA T_DAD T_RANDOM T_CONSIGNE T_ALIAS
+%token <val>    T_DAA T_DMINA T_DMAXA T_DAD T_RANDOM T_CONSIGNE
 %token <val>    T_YES T_NO T_OVH_ONLY
 
 %token <val>    T_TYPE T_ETAT T_NOTIF T_NOTIF_SMS T_NOTIF_CHAT T_MAP_SMS T_BADGE T_AUDIO_ZONE
@@ -74,7 +74,7 @@
 %token <val>    INF SUP INF_OU_EGAL SUP_OU_EGAL T_TRUE T_FALSE T_NOP
 %type  <val>    ordre
 
-%token <val>    T_HEURE APRES AVANT LUNDI MARDI MERCREDI JEUDI VENDREDI SAMEDI DIMANCHE
+%token <val>    T_HEURE LUNDI MARDI MERCREDI JEUDI VENDREDI SAMEDI DIMANCHE
 %type  <val>    jour_semaine
 
 %token <val>    T_BISTABLE T_MONOSTABLE T_DIGITAL_INPUT T_ANALOG_OUTPUT T_TEMPO T_HORLOGE
@@ -109,7 +109,7 @@
 
 %%
 fichier: listeDefinitions listeInstr
-                {{ gchar *Start_Go = " void Go ( struct DLS_TO_PLUGIN *vars )\n"
+                {{ gchar *Start_Go = " void Go ( struct DLS_PLUGIN *plugin )\n"
                                      "  {\n";
                    Emettre( scan_instance, Start_Go );
                    if($2) { Emettre( scan_instance, $2 ); g_free($2); }
@@ -172,7 +172,7 @@ listeInstr:     une_instr listeInstr
                       $$ = New_chaine( taille );
                       g_snprintf( $$, taille,
                                   "/* -%06d----------une_instr FLOAT-------*/\n"
-                                  "vars->num_ligne = %d;\n"
+                                  "plugin->num_ligne = %d;\n"
                                   " { gdouble local_result=%s;\n"
                                   "   %s\n"
                                   " }\n%s", taille, $1->line_number, $1->condition->chaine, $1->actions->alors, ($2 ? $2 : "/**/") );
@@ -185,7 +185,7 @@ listeInstr:     une_instr listeInstr
                          $$ = New_chaine( taille );
                          g_snprintf( $$, taille,
                                      "/* -%06d-------------une_instr différée----------*/\n"
-                                     "vars->num_ligne = %d;\n"
+                                     "plugin->num_ligne = %d;\n"
                                      " { static gint prev_state = -1;\n"
                                      "   static gboolean counting_on=FALSE;\n"
                                      "   static gboolean counting_off=FALSE;\n"
@@ -221,7 +221,7 @@ listeInstr:     une_instr listeInstr
                          $$ = New_chaine( taille );
                          g_snprintf( $$, taille,
                                      "/* -%06d------ une_instr BOOL--------*/\n"
-                                     "vars->num_ligne = %d;\n"
+                                     "plugin->num_ligne = %d;\n"
                                      " { static gint prev_state = -1;\n"
                                      "   if (%s)\n"
                                      "    {\n"
@@ -288,7 +288,7 @@ listeCase:      T_PIPE une_instr listeCase
                       gint taille = $2->actions->taille_alors+$2->actions->taille_sinon+$2->condition->taille+256 + strlen(suite);
                       $$ = New_chaine( taille );
                       g_snprintf( $$, taille,
-                                  "vars->num_ligne = %d; /* CASE INSIDE */\n"
+                                  "plugin->num_ligne = %d; /* CASE INSIDE */\n"
                                   "if(%s)\n { %s }\nelse\n { %s\n%s }\n",
                                    $2->line_number, $2->condition->chaine, $2->actions->alors,
                                   ($2->actions->sinon ? $2->actions->sinon : "/* no action sinon */"), suite );
@@ -466,26 +466,26 @@ unite:          barre un_alias liste_options
                    $$ = New_condition( TRUE, 32 );
                    if ($$)
                     { switch ($2)
-                       { case T_EGAL     : g_snprintf( $$->chaine, $$->taille, "Heure(%d,%d)", $3, $5 );
+                       { case T_EGAL     : g_snprintf( $$->chaine, $$->taille, "Dls_Heure(%d,%d)", $3, $5 );
                                            break;
-                         case SUP_OU_EGAL: g_snprintf( $$->chaine, $$->taille, "Heure_apres_egal(%d,%d)", $3, $5 );
+                         case SUP_OU_EGAL: g_snprintf( $$->chaine, $$->taille, "Dls_Heure_apres_egal(%d,%d)", $3, $5 );
                                            break;
-                         case INF_OU_EGAL: g_snprintf( $$->chaine, $$->taille, "Heure_avant_egal(%d,%d)", $3, $5 );
+                         case INF_OU_EGAL: g_snprintf( $$->chaine, $$->taille, "Dls_Heure_avant_egal(%d,%d)", $3, $5 );
                                            break;
-                         case SUP:         g_snprintf( $$->chaine, $$->taille, "Heure_apres(%d,%d)", $3, $5 );
+                         case SUP:         g_snprintf( $$->chaine, $$->taille, "Dls_Heure_apres(%d,%d)", $3, $5 );
                                            break;
-                         case INF:         g_snprintf( $$->chaine, $$->taille, "Heure_avant(%d,%d)", $3, $5 );
+                         case INF:         g_snprintf( $$->chaine, $$->taille, "Dls_Heure_avant(%d,%d)", $3, $5 );
                                            break;
                        }
                     }
                 }}
                 | jour_semaine
-                {{ $$ = New_condition( TRUE, 18 );
-                   if ($$) g_snprintf( $$->chaine, $$->taille, "Jour_semaine(%d)", $1 );
+                {{ $$ = New_condition( TRUE, 24 );
+                   if ($$) g_snprintf( $$->chaine, $$->taille, "Dls_Jour_semaine(%d)", $1 );
                 }}
                 | T_START
                 {{ $$ = New_condition( TRUE, 20 );
-                   if ($$) g_snprintf( $$->chaine, $$->taille, "(vars->resetted)" );
+                   if ($$) g_snprintf( $$->chaine, $$->taille, "(plugin->restart)" );
                 }}
                 | T_TRUE
                 {{ $$ = New_condition( TRUE, 5 );

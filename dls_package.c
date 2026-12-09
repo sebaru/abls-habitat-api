@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* dls_package.c                      Gestion des package dls dans l'API HTTP WebService                                      */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                30.01.2025 21:05:55 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                30.01.2025 21:05:55 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * dls_package.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -44,7 +44,7 @@
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gboolean retour = DB_Read ( domain, RootNode, "dls_packages",
+    gboolean retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_STATIC, RootNode, "dls_packages",
                                 "SELECT dls_package_id, name, description FROM `dls_packages` ORDER BY name" );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
@@ -69,7 +69,7 @@
     gchar *name = Normaliser_chaine ( Json_get_string ( url_param, "name" ) );         /* Formatage correct des chaines */
     if (!name) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode ); return; }
 
-    gboolean retour = DB_Read ( domain, RootNode, NULL,
+    gboolean retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_STATIC, RootNode, NULL,
                                 "SELECT * FROM `dls_packages` WHERE name='%s'", name );
     g_free(name);
 
@@ -100,7 +100,7 @@
                                        "SET p.name='%s', d.package='%s' WHERE p.dls_package_id='%d'", name, name, dls_package_id );
           g_free(name);
         }
-       else Info_new( __func__, LOG_ERR, domain, "'%05d': Normalize Name Error", dls_package_id );
+       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Name Error", dls_package_id );
      }
 
     if (Json_has_member ( request, "description" ))
@@ -109,7 +109,7 @@
         { retour &= DB_Write ( domain, "UPDATE dls_packages SET description='%s' WHERE dls_package_id='%d'", description, dls_package_id );
           g_free(description);
         }
-       else Info_new( __func__, LOG_ERR, domain, "'%05d': Normalize Description Error", dls_package_id );
+       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Description Error", dls_package_id );
      }
 
     if (Json_has_member ( request, "sourcecode" ))
@@ -118,11 +118,13 @@
         { retour &= DB_Write ( domain, "UPDATE dls_packages SET description='%s' WHERE dls_package_id='%d'", sourcecode, dls_package_id );
           g_free(sourcecode);
         }
-       else Info_new( __func__, LOG_ERR, domain, "'%05d': Normalize Sourcecode Error", dls_package_id );
+       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Sourcecode Error", dls_package_id );
      }
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); }
-    else Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+    else { DB_Cache_invalidate ( domain );
+           Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+         }
   }
 /******************************************************************************************************************************/
 /* DLS_PACKAGE_SAVE_request_post: Appelé depuis libsoup pour éditer un package                                                */
@@ -146,7 +148,9 @@
      { gboolean retour = DB_Write ( domain, "UPDATE dls_packages SET sourcecode='%s' WHERE dls_package_id=%d", sourcecode, dls_package_id );
        if (!retour)
           { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); }
-       else Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+       else { DB_Cache_invalidate ( domain );
+              Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+            }
      }
     else Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode );
     if (sourcecode) g_free(sourcecode);
@@ -174,7 +178,9 @@
                                     name, description );
        if (!retour)
           { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); }
-       else Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+       else { DB_Cache_invalidate ( domain );
+              Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
+            }
      }
     else Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode );
     if (name)        g_free(name);
@@ -195,6 +201,7 @@
     gboolean retour = DB_Write ( domain, "DELETE FROM dls_packages WHERE dls_package_id='%d'", dls_package_id );
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
 
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Package deleted", NULL );
   }
 /******************************************************************************************************************************/
@@ -205,50 +212,50 @@
  gboolean Dls_Apply_package ( struct DOMAIN *domain, JsonNode *PluginNode )
   { if (!Json_has_member ( PluginNode, "tech_id" )) return(FALSE);
     gchar *tech_id = Json_get_string( PluginNode, "tech_id" );
-    Info_new( __func__, LOG_INFO, domain, "'%s': Searching for a package", tech_id );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Searching for a package", tech_id );
 
     gboolean retour = DB_Read ( domain, PluginNode, NULL,
                                 "SELECT package, enable, syn_id, page FROM dls "
                                 "INNER JOIN syns USING(`syn_id`) "
                                 "WHERE tech_id='%s'", tech_id );
     if (!retour)
-    { Info_new( __func__, LOG_ERR, domain, "'%s': DB read error", tech_id );
+    { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': DB read error", tech_id );
       return(FALSE);
     }
 
     if (!Json_has_member( PluginNode, "package" ))
-    { Info_new( __func__, LOG_ERR, domain, "'%s': tech_id not not found", tech_id );
+    { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': tech_id not not found", tech_id );
       return(FALSE);
     }
 
     gchar *package = Json_get_string ( PluginNode, "package" );                                     /* S'agit-il d'un package */
     if ( ! (package && strlen(package) && strcasecmp ( package, "custom" ) ) )                     /* Ce n'est pas un package */
      { if (Json_has_member ( PluginNode, "sourcecode" ) )
-        { Info_new( __func__, LOG_INFO, domain, "'%s': is not a package. Using embedded sourcecode from jsonnode", tech_id );
+        { Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': is not a package. Using embedded sourcecode from jsonnode", tech_id );
           return(TRUE);
         }
-       Info_new( __func__, LOG_INFO, domain, "'%s': is not a package. Using sourcecode from database", tech_id );
+       Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': is not a package. Using sourcecode from database", tech_id );
        DB_Read ( domain, PluginNode, NULL, "SELECT sourcecode FROM dls WHERE tech_id='%s'", tech_id );
        if (!Json_has_member( PluginNode, "sourcecode" ))
-        { Info_new( __func__, LOG_ERR, domain, "'%s': sourcode not not found in database.", tech_id );
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': sourcode not not found in database.", tech_id );
           return(FALSE);
         }
        return(TRUE);
      }
 
-    Info_new( __func__, LOG_INFO, domain, "'%s': Applying package '%s'", tech_id, package );
+    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Applying package '%s'", tech_id, package );
 
 /**************************************** Essaie avec un package local s'il existe ********************************************/
     gchar *name = Normaliser_chaine ( package );
     if (!name)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': Memory error", tech_id );
+     { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Memory error", tech_id );
        return(FALSE);
      }
 
     retour = DB_Read ( domain, PluginNode, NULL, "SELECT sourcecode FROM `dls_packages` WHERE name='%s'", name );
     g_free(name);
     if (!retour)
-     { Info_new( __func__, LOG_ERR, domain, "'%s': DB Sourcecode error", tech_id );
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': DB Sourcecode error", tech_id );
        return(FALSE);
      }
 
@@ -268,7 +275,7 @@
 
     if (error)
      { gchar *uri = g_uri_to_string(soup_message_get_uri(soup_msg));
-       Info_new( __func__, LOG_ERR, domain, "'%s': Unable to retrieve Package '%s': error %s", tech_id, package_query, error->message );
+       Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to retrieve Package '%s': error %s", tech_id, package_query, error->message );
        g_free(uri);
        g_error_free ( error );
      }
@@ -278,14 +285,17 @@
        gchar *buffer_safe   = g_try_malloc0 ( taille + 1 );
        if (taille && buffer_safe)
         { memcpy ( buffer_safe, buffer_unsafe, taille );                                        /* Copy with \0 end of string */
-          Json_node_add_string ( PluginNode, "sourcecode", buffer_safe );             /* Recopie dans la structure de travail */
+          Json_add_string ( PluginNode, "sourcecode", buffer_safe );             /* Recopie dans la structure de travail */
           g_free(buffer_safe);
           retour = TRUE;
         }
      }
     else
-     { Info_new( __func__, LOG_ERR, domain, "Unable to retrieve Package '%s': %s", package_query, reason_phrase ); }
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Unable to retrieve Package '%s': %s", package_query, reason_phrase ); }
+    if (response) g_bytes_unref ( response );
     g_object_unref( soup_msg );
+    soup_session_abort ( session );
+    g_object_unref ( session );
     return(retour);
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

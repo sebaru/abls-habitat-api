@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* synoptiques.c                      Gestion des synoptiquess dans l'API HTTP WebService                                     */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                17.06.2022 08:32:36 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                17.06.2022 08:32:36 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * synoptiques.c
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,16 +27,22 @@
 
 /************************************************** Prototypes de fonctions ***************************************************/
  #include "Http.h"
- #define SYNOPTIQUE_DB_CACHE_TIME    30
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
 
+ static gchar *SYN_STATUS_acronymes[] =
+  { "COMM", "MEMSA_OK", "MEMSA_DEFAUT", "MEMSA_DEFAUT_FIXE",
+    "MEMSA_ALARME", "MEMSA_ALARME_FIXE", "MEMSSB_VEILLE", "MEMSSB_ALERTE",
+    "MEMSSB_ALERTE_FIXE", "MEMSSP_OK", "MEMSSP_DERANGEMENT",
+    "MEMSSP_DERANGEMENT_FIXE", "MEMSSP_DANGER", "MEMSSP_DANGER_FIXE",
+    NULL
+  };
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_Update_status: Appeller quand on souhaite mettre a jour le statut du synoptique en paramètre                    */
 /* Entrées: néant                                                                                                             */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  static gboolean SYNOPTIQUE_Update_status_for_syn ( struct DOMAIN *domain, gint syn_id, gchar *target_bit )
-  { JsonNode *RootNode = Json_node_create ();
+  { JsonNode *RootNode = Json_create ();
     DB_Read ( domain, RootNode, NULL,
               "SELECT BIT_OR(etat) AS new_etat, s.%s AS old_etat "
               "FROM syns AS s "
@@ -45,27 +51,23 @@
               "WHERE syn_id=%d AND acronyme='%s'", target_bit, syn_id, target_bit );
     gboolean old_etat = Json_get_bool ( RootNode, "old_etat" );
     gboolean new_etat = Json_get_bool ( RootNode, "new_etat" );
-    if (!new_etat)                         /* Si un dls est en erreur, pas besoin d'aller voir le statut des synoptiques fils */
-     { DB_Read ( domain, RootNode, "fils",
-                 "SELECT syn_id FROM syns WHERE parent_id ='%d' AND syn_id!=1", syn_id );
-       GList *Results = json_array_get_elements ( Json_get_array ( RootNode, "fils" ) );
-       GList *results = Results;
-       while(!new_etat && results)
-        { JsonNode *element = results->data;
-          new_etat |= SYNOPTIQUE_Update_status_for_syn ( domain, Json_get_int ( element, "syn_id" ), target_bit );
-          results = g_list_next(results);
-        }
-       g_list_free(Results);
+    DB_Read ( domain, RootNode, "fils",                       /* Parcours complet: chaque fils doit être mis à jour */
+              "SELECT syn_id FROM syns WHERE parent_id ='%d' AND syn_id!=1", syn_id );
+    GList *Results = json_array_get_elements ( Json_get_array ( RootNode, "fils" ) );
+    GList *results = Results;
+    while(results)
+     { JsonNode *element = results->data;
+       new_etat |= SYNOPTIQUE_Update_status_for_syn ( domain, Json_get_int ( element, "syn_id" ), target_bit );
+       results = g_list_next(results);
      }
-    JsonNode *ResultNode = Json_node_create ();
-    if ( old_etat != new_etat )
-     { Json_node_add_int  ( ResultNode, "syn_id", syn_id );
-       Json_node_add_bool ( ResultNode, "etat", new_etat );
-       DB_Write ( domain, "UPDATE syns SET %s='%d' WHERE syn_id = '%d'", target_bit, (new_etat ? TRUE : FALSE), syn_id );
-       MQTT_Send_to_browsers ( domain, "SYN_STATUS", target_bit, ResultNode );
-     }
-    json_node_unref( ResultNode );
-    json_node_unref( RootNode );
+    g_list_free(Results);
+    JsonNode *ResultNode = Json_create ();
+    Json_add_int  ( ResultNode, "syn_id", syn_id );
+    Json_add_bool ( ResultNode, "etat", new_etat );
+    DB_Write ( domain, "UPDATE syns SET %s='%d' WHERE syn_id = '%d'", target_bit, (new_etat ? TRUE : FALSE), syn_id );
+    MQTT_Send_to_browsers ( domain, "SYN_STATUS", target_bit, ResultNode );
+    Json_unref( ResultNode );
+    Json_unref( RootNode );
     return(new_etat);
   }
 /******************************************************************************************************************************/
@@ -74,7 +76,49 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void SYNOPTIQUE_Update_status ( struct DOMAIN *domain, gchar *target_bit )
-  { SYNOPTIQUE_Update_status_for_syn ( domain, 1, target_bit ); }
+  { SYNOPTIQUE_Update_status_for_syn ( domain, 1, target_bit );
+    DB_Cache_invalidate ( domain );      /* Les états (MEMSA_*) sont servis via le cache (ex: child_syns) */
+  }
+
+/******************************************************************************************************************************/
+/* SYNOPTIQUE_RECALC_STATUS_request_post: Recalcule l'arbre des bits internes de status de tous les synoptiques               */
+/* Entrées: les elements libsoup                                                                                              */
+/* Sortie : néant                                                                                                             */
+/******************************************************************************************************************************/
+ void SYNOPTIQUE_RECALC_STATUS_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+  { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
+    Http_print_request ( domain, token, path );
+
+    for (gint cpt=0; SYN_STATUS_acronymes[cpt]; cpt++)
+     { SYNOPTIQUE_Update_status ( domain, SYN_STATUS_acronymes[cpt] ); }
+
+    Audit_log ( domain, token, "SYNOPTIQUE", "Recalcul des status" );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptiques status recalculated", NULL );
+  }
+/******************************************************************************************************************************/
+/* DLS_STATUS_Handle_one: applique le snapshot des bits internes d'un plugin DLS                                              */
+/* Entrées: le domain, le tech_id, la request JSON contenant le snapshot des bits internes du plugin DLS                      */
+/* Sortie : néant                                                                                                             */
+/******************************************************************************************************************************/
+ void DLS_STATUS_Handle_one ( struct DOMAIN *domain, gchar *tech_id, JsonNode *request )
+  { gchar **acronymes = SYN_STATUS_acronymes;
+    if (!(domain && tech_id && request)) return;
+
+    JsonNode *RootNode = Json_create ();
+    if (!RootNode) return;
+    Json_add_string ( RootNode, "tech_id", tech_id );
+
+    gint cpt = 0;
+    for (cpt=0; acronymes[cpt]; cpt++)
+     { if (Json_has_member ( request, acronymes[cpt] ))
+        { Json_add_string ( RootNode, "acronyme", acronymes[cpt] );
+          Json_add_bool ( RootNode, "etat", Json_get_bool ( request, acronymes[cpt] ) );
+          Mnemo_sauver_un_MONO ( domain, RootNode );
+          SYNOPTIQUE_Update_status ( domain, acronymes[cpt] );
+        }
+     }
+    Json_unref ( RootNode );
+  }
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_ACK_request_post: Appeller quand l'utilisateur clique Acquitter un ynoptique                                    */
 /* Entrées: les elements libsoup                                                                                              */
@@ -85,7 +129,7 @@
     Http_print_request ( domain, token, path );
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_page" ))  return;
 
-    JsonNode *RootNode = Json_node_create();
+    JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
     gchar *syn_page = Normaliser_chaine ( Json_get_string ( request, "syn_page" ) );
@@ -108,7 +152,7 @@
              DB_Write ( domain, "UPDATE histo_msgs SET date_fixe=NOW(), nom_ack='%s' "
                                 "WHERE tech_id='%s' AND date_fin IS NULL AND nom_ack IS NULL ",
                                 name, tech_id );
-             MQTT_Send_to_domain ( domain, "DLS", "ACQUIT", element );
+             MQTT_Send_to_domain ( domain, element, "DLS/ACQUIT" );
              Audit_log ( domain, token, "DLS", "'%s' acquitté", tech_id );
              tech_ids = g_list_next(tech_ids);
            }
@@ -117,7 +161,7 @@
         } else Http_Send_json_response ( msg, SOUP_STATUS_UNAUTHORIZED, "Access denied", NULL );
      } else Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown synoptique", NULL );
     g_free(name);
-    json_node_unref(RootNode);
+    Json_unref(RootNode);
   }
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_CLIC_request_post: Appeller quand l'utilisateur clique sur un motif                                             */
@@ -128,19 +172,19 @@
   {
     Http_print_request ( domain, token, path );
     if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
-    JsonNode *RootNode = Json_node_create();
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
+
+    JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
-    gchar *tech_id  = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
-    gchar *acronyme = Normaliser_chaine ( Json_get_string ( request, "acronyme" ) );
     DB_Read ( domain, RootNode, NULL, "SELECT syns.access_level, v.libelle FROM mnemos_VISUEL AS v "
                                       "INNER JOIN dls USING(tech_id) "
                                       "INNER JOIN syns USING(syn_id) "
                                       "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme );
-    g_free(tech_id);
-    g_free(acronyme);
     if (Json_has_member ( RootNode, "access_level" ))
      { gint access_level = Json_get_int ( RootNode, "access_level" );
        if (Http_is_authorized ( domain, token, path, msg, access_level ))
@@ -152,12 +196,63 @@
           else { g_snprintf( target, sizeof(target), "%s_CLIC", Json_get_string(request, "acronyme") );
                  Audit_log ( domain, token, "SYNOPTIQUE", "Clic sur '%s'", Json_get_string ( RootNode, "libelle" ) );
                }
-          Json_node_add_string ( request, "acronyme", target );            /* Ecrase l'acronyme de base en le suffixant _CLIC */
-          MQTT_Send_to_domain ( domain, "SYNOPTIQUE", "CLIC", request );
+          Json_add_string ( request, "acronyme", target );            /* Ecrase l'acronyme de base en le suffixant _CLIC */
+          MQTT_Send_to_domain ( domain, request, "SYNOPTIQUE/CLIC" );
           Http_Send_json_response ( msg, SOUP_STATUS_OK, "Clic sent", NULL );
         } else Http_Send_json_response ( msg, SOUP_STATUS_UNAUTHORIZED, "Access denied", NULL );
      } else Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown visuel", NULL );
-    json_node_unref(RootNode);
+    Json_unref(RootNode);
+  }
+/******************************************************************************************************************************/
+/* SYNOPTIQUE_SET_CADRAN_request_post: Modification de la valeur d'un cadran (registre cible via input_tech_id/input_acronyme)*/
+/* Entrées: les elements libsoup                                                                                              */
+/* Sortie : néant                                                                                                             */
+/******************************************************************************************************************************/
+ void SYNOPTIQUE_SET_CADRAN_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+  {
+    Http_print_request ( domain, token, path );
+    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
+    if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "valeur" ))   return;
+
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    gchar *acronyme = Json_get_string ( request, "acronyme" );
+
+    JsonNode *RootNode = Http_json_node_create ( msg );
+    if (!RootNode) return;
+
+    DB_Read ( domain, RootNode, NULL, "SELECT syns.access_level, v.libelle, v.minimum, v.maximum, "
+                                      "v.input_tech_id, v.input_acronyme FROM mnemos_VISUEL AS v "
+                                      "INNER JOIN dls USING(tech_id) "
+                                      "INNER JOIN syns USING(syn_id) "
+                                      "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme );
+    if (Json_has_member ( RootNode, "access_level" ))
+     { gint access_level = Json_get_int ( RootNode, "access_level" );
+       if (Http_is_authorized ( domain, token, path, msg, access_level ))
+        { gdouble valeur  = Json_get_double ( request, "valeur" );
+          gdouble minimum = Json_get_double ( RootNode, "minimum" );
+          gdouble maximum = Json_get_double ( RootNode, "maximum" );
+          if (valeur < minimum) valeur = minimum;                                                    /* Écrêtage côté serveur */
+          if (valeur > maximum) valeur = maximum;
+
+          gchar *input_tech_id  = Json_get_string ( RootNode, "input_tech_id" );
+          gchar *input_acronyme = Json_get_string ( RootNode, "input_acronyme" );
+
+          JsonNode *MqttNode = Json_create();
+          if (MqttNode)
+           { Json_add_double ( MqttNode, "valeur", valeur );
+             MQTT_Send_to_domain ( domain, MqttNode, "SET/R/%s/%s", input_tech_id, input_acronyme );
+             Json_unref(MqttNode);
+           } else Info ( __func__, "synoptique", domain->uuid, LOG_ERR,
+                            "Memory error for tech_id = '%s' and acronyme = '%s'", input_tech_id, input_acronyme );
+
+          Audit_log ( domain, token, "SYNOPTIQUE", "Set cadran '%s' à %g",
+                      Json_get_string ( RootNode, "libelle" ), valeur );
+          Http_Send_json_response ( msg, SOUP_STATUS_OK, "Cadran set", NULL );
+        } else Http_Send_json_response ( msg, SOUP_STATUS_UNAUTHORIZED, "Access denied", NULL );
+     } else Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown visuel", NULL );
+    Json_unref(RootNode);
   }
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_SAVE_request_post: Sauvegarde les elemens d'un synoptique en base de données                                    */
@@ -174,20 +269,20 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "visuels" )) return;
     gint syn_id = Json_get_int ( request, "syn_id" );
 
-    JsonNode *Syn = Json_node_create();
+    JsonNode *Syn = Json_create();
     if (!Syn)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL ); return; }
     DB_Read ( domain, Syn, NULL, "SELECT syn_id, page, access_level FROM syns WHERE syn_id='%d'", syn_id );
 
     if (!Json_has_member ( Syn, "syn_id" ))
-     { json_node_unref ( Syn ); Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn not found", NULL ); return; }
+     { Json_unref ( Syn ); Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn not found", NULL ); return; }
 
     if ( user_access_level < Json_get_int ( Syn, "access_level" ))
-     { json_node_unref ( Syn ); Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access Denied", NULL ); return; }
+     { Json_unref ( Syn ); Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access Denied", NULL ); return; }
     gchar page[32];
     g_snprintf( page, sizeof(page), "%s", Json_get_string ( Syn, "page" ) );
 
-    json_node_unref ( Syn );
+    Json_unref ( Syn );
 
 /*-------------------------------------------------------- Save Motifs -------------------------------------------------------*/
     GList *Visuels = json_array_get_elements ( Json_get_array ( request, "visuels" ) );
@@ -211,6 +306,7 @@
     g_list_free(Visuels);
 
     Audit_log ( domain, token, "SYNOPTIQUE", "Sauvegarde du synoptique '%s'", page );
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn saved", NULL );
   }
 /******************************************************************************************************************************/
@@ -220,14 +316,14 @@
 /******************************************************************************************************************************/
  static GSList *SYNOPTIQUE_Get_all_children ( struct DOMAIN *domain, gint syn_id )
   { GSList *resultat = NULL;
-    JsonNode *RootNode = Json_node_create ();
-    if (!RootNode) { Info_new( __func__, LOG_ERR, domain, "Memory error for syn_id = '%d'", syn_id ); return(NULL); }
+    JsonNode *RootNode = Json_create ();
+    if (!RootNode) { Info ( __func__, "synoptique", domain->uuid, LOG_ALERT, "Memory error for syn_id = '%d'", syn_id ); return(NULL); }
 
     gboolean retour = DB_Read ( domain, RootNode, "children",
                                 "SELECT syn_id FROM syns WHERE parent_id = %d AND syn_id !=1 ", syn_id );
     if (!retour)
-     { Info_new( __func__, LOG_ERR, domain, "Database error for syn_id = '%d'", syn_id );
-       json_node_unref ( RootNode );
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error for syn_id = '%d'", syn_id );
+       Json_unref ( RootNode );
        return(NULL);
      }
 
@@ -241,7 +337,7 @@
        child = g_list_next(child);
      }
     g_list_free(Children);
-    json_node_unref ( RootNode );
+    Json_unref ( RootNode );
     return(resultat);
   }
 /******************************************************************************************************************************/
@@ -261,8 +357,8 @@
        if (syn_id == 1)
            { Http_Send_json_response ( msg, FALSE, "Le synoptique racine ne peut être modifié directement", NULL ); return; }
 
-       if ( Json_has_member ( request, "parent_page" ) )                                            /* Changement de parent ? */
-        { gint parent_id = Json_get_int ( request, "parent_id" );                             /* Choix du nouveau parent_page */
+       if ( Json_has_member ( request, "parent_id" ) )                                             /* Changement de parent ? */
+        { gint parent_id = Json_get_int ( request, "parent_id" );                              /* Choix du nouveau parent_id */
           if (syn_id == parent_id)
            { Http_Send_json_response ( msg, FALSE, "Le synoptique ne peut etre son propre fils", NULL ); return; }
 
@@ -318,6 +414,7 @@
           if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
         }
 
+       DB_Cache_invalidate ( domain );
        Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn updated", NULL );
        Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d updated", Json_get_int ( request, "syn_id" ) );
        return;
@@ -339,10 +436,10 @@
     gchar *page        = Normaliser_chaine ( Json_get_string( request, "page" ) );
     gchar *image       = Normaliser_chaine ( Json_get_string( request, "image" ) );
 
-    JsonNode *MaxNode = Json_node_create();
+    JsonNode *MaxNode = Json_create();
     DB_Read ( domain, MaxNode, NULL, "SELECT COALESCE(MAX(place),0) AS max_place FROM syns WHERE parent_id='%d'", parent_id );
     gint max_place = Json_get_int ( MaxNode, "max_place" );
-    json_node_unref( MaxNode );
+    Json_unref( MaxNode );
 
     gboolean retour = DB_Write ( domain, "INSERT INTO syns SET libelle='%s', parent_id=%d, page='%s', image='%s', "
                                          "access_level='%d', place='%d'", libelle, parent_id, page, image, access_level, max_place + 1 );
@@ -354,6 +451,7 @@
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique '%s' created (parent_id=%d)",
                 Json_get_string ( request, "page" ), Json_get_int ( request, "parent_id" ) );
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn added", NULL );
   }
 /******************************************************************************************************************************/
@@ -366,19 +464,64 @@
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))     return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "delete_sub" )) return;
 
-    gint syn_id = Json_get_int ( request, "syn_id" );
-    if (syn_id==1)
-     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Synoptique 1 cannot be deleted", NULL ); return; }
+    gint user_access_level = Json_get_int ( token, "access_level" );
+    gint syn_id            = Json_get_int ( request, "syn_id" );
+    gboolean delete_sub    = Json_get_bool ( request, "delete_sub" );
 
-    gboolean retour = DB_Write ( domain,
-                                 "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
-                                 syn_id, Json_get_int ( token, "access_level" ) );
+    if (syn_id<10000)
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Synoptique cannot be deleted", NULL ); return; }
 
-    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
-    Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d deleted", syn_id );
-    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", NULL );
+    JsonNode *SynNode = Json_create();
+    if (!SynNode)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+
+    gboolean retour = DB_Read ( domain, SynNode, NULL,
+                                "SELECT parent_id, page FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                syn_id, user_access_level );
+    if (!retour)
+     { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode );
+       return;
+     }
+
+    if (!Json_has_member ( SynNode, "parent_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown", SynNode );
+       return;
+     }
+    gint parent_id = Json_get_int ( SynNode, "parent_id" );
+
+    if (delete_sub == TRUE)                                                                  /* suppression des sous-éléments */
+     { gboolean retour = DB_Write ( domain,
+                                    "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                    syn_id, user_access_level );
+
+       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
+       Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted with delete_sub=TRUE",
+                   syn_id, Json_get_string(SynNode, "page") );
+       DB_Cache_invalidate ( domain );
+       Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", SynNode );
+       return;
+     }
+
+    retour = DB_Write ( domain, "UPDATE syns SET parent_id='%d' WHERE parent_id='%d'", parent_id, syn_id );
+    if (!retour)
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syns from parent_id = '%d' to '%d'", syn_id, parent_id ); }
+
+     retour = DB_Write ( domain, "UPDATE dls SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
+    if (!retour)
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching dls from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+
+    retour = DB_Write ( domain, "UPDATE tableau SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
+    if (!retour)
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching tableaux from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+
+    retour = DB_Write ( domain, "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d", syn_id, user_access_level );
+    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
+    Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted with delete_sub=FALSE", syn_id, Json_get_string(SynNode, "page")   );
+    DB_Cache_invalidate ( domain );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", SynNode );
   }
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_MOVE_request_post: Deplace un synoptique (haut/bas) dans le group                                               */
@@ -393,8 +536,8 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "page" ))      return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "direction" )) return;
 
-    JsonNode *RootNode = Json_node_create();
-    if (!RootNode) { return; }
+    JsonNode *RootNode = Http_json_node_create ( msg );
+    if (!RootNode) return;
 
     gchar *syn_page  = Normaliser_chaine ( Json_get_string ( request, "page" ) );
     gchar *direction = Json_get_string ( request, "direction" );
@@ -413,45 +556,101 @@
     gint parent_id = Json_get_int ( RootNode, "parent_id" );
     gint place     = Json_get_int ( RootNode, "place"     );
 
-    JsonNode *NeighborNode = Json_node_create();
-    if (!NeighborNode) 
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode );
-       return;
-     }
+/*---------------------------------------------- Direction up ou down ------------------------------------------------------- */
+    if (!strcasecmp ( direction, "up" ) || !strcasecmp ( direction, "down" ))
+     { JsonNode *NeighborNode = Json_create();
+       if (!NeighborNode)
+        { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode );
+          return;
+        }
 
-    if (!strcasecmp ( direction, "up" ))
-     { retour = DB_Read ( domain, NeighborNode, NULL,
-                          "SELECT syn_id, place FROM syns "
-                          "WHERE parent_id='%d' AND place < '%d' AND syn_id!='1' "
-                          "ORDER BY place DESC LIMIT 1",
-                          parent_id, place );
+       if (!strcasecmp ( direction, "up" ))
+        { retour = DB_Read ( domain, NeighborNode, NULL,
+                             "SELECT syn_id, place FROM syns "
+                             "WHERE parent_id='%d' AND place < '%d' AND syn_id!='1' "
+                             "ORDER BY place DESC LIMIT 1",
+                             parent_id, place );
+        }
+       else
+        { retour = DB_Read ( domain, NeighborNode, NULL,
+                             "SELECT syn_id, place FROM syns "
+                             "WHERE parent_id='%d' AND place > '%d' AND syn_id!='1' "
+                             "ORDER BY place ASC LIMIT 1",
+                             parent_id, place );
+        }
+
+       if (!retour || !Json_has_member ( NeighborNode, "syn_id" ))
+        { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn already at limit", RootNode );
+          Json_unref(NeighborNode); return;
+        }
+
+       gint neighbor_syn_id = Json_get_int ( NeighborNode, "syn_id" );
+       gint neighbor_place  = Json_get_int ( NeighborNode, "place"  );
+       Json_unref(NeighborNode);
+
+       /* Echange des places */
+       retour = DB_Write ( domain, "UPDATE syns SET place='%d' WHERE syn_id='%d'", neighbor_place, syn_id );
+       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
+
+       retour = DB_Write ( domain, "UPDATE syns SET place='%d' WHERE syn_id='%d'", place, neighbor_syn_id );
+       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
+     }
+/*---------------------------------------------- Direction top ou bottom ---------------------------------------------------- */
+    else if (!strcasecmp ( direction, "top" ) || !strcasecmp ( direction, "bottom" ))
+     { JsonNode *LimitNode = Json_create();
+       if (!LimitNode)
+        { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode );
+          return;
+        }
+
+       if (!strcasecmp ( direction, "top" ))
+        { retour = DB_Read ( domain, LimitNode, NULL,
+                             "SELECT MIN(place) AS target_place FROM syns "
+                             "WHERE parent_id='%d' AND syn_id!='1'",
+                             parent_id );
+        }
+       else
+        { retour = DB_Read ( domain, LimitNode, NULL,
+                             "SELECT MAX(place) AS target_place FROM syns "
+                             "WHERE parent_id='%d' AND syn_id!='1'",
+                             parent_id );
+        }
+
+       if (!retour || !Json_has_member ( LimitNode, "target_place" ))
+        { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn already at limit", RootNode );
+          Json_unref(LimitNode); return;
+        }
+
+       gint target_place = Json_get_int ( LimitNode, "target_place" );
+       Json_unref(LimitNode);
+
+       if (target_place == place)
+        { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn already at limit", RootNode );
+          return;
+        }
+
+       if (!strcasecmp ( direction, "top" ))                      /* Place + 1 pour tout le monde entre target_place et place */
+        { retour = DB_Write ( domain,
+                              "UPDATE syns SET place = place + 1 "
+                              "WHERE parent_id='%d' AND syn_id!='1' AND syn_id!='%d' AND place < '%d'",
+                              parent_id, syn_id, place );
+         if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
+
+        }
+       else                                                       /* Place - 1 pour tout le monde entre target_place et place */
+        { retour = DB_Write ( domain,
+                              "UPDATE syns SET place = place - 1 "
+                              "WHERE parent_id='%d' AND syn_id!='1' AND syn_id!='%d' AND place > '%d'",
+                              parent_id, syn_id, place );
+         if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
+        }
+       retour = DB_Write ( domain, "UPDATE syns SET place='%d' WHERE syn_id='%d'", target_place, syn_id );
+       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
      }
     else
-     { retour = DB_Read ( domain, NeighborNode, NULL,
-                          "SELECT syn_id, place FROM syns "
-                          "WHERE parent_id='%d' AND place > '%d' AND syn_id!='1'"
-                          "ORDER BY place ASC LIMIT 1",
-                          parent_id, place );
-     }
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Unknown direction", RootNode ); return; }
 
-    if (!retour || !Json_has_member ( NeighborNode, "syn_id" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn already at limit", RootNode );
-       json_node_unref(NeighborNode); return;
-     }
-
-    gint neighbor_syn_id = Json_get_int ( NeighborNode, "syn_id" );
-    gint neighbor_place  = Json_get_int ( NeighborNode, "place"  );
-    json_node_unref(NeighborNode);
-
-    /* Echange des places */
-    /* Etape 1: l'actuel prend la valeur du voisin */
-    retour = DB_Write ( domain, "UPDATE syns SET place='%d' WHERE syn_id='%d'", neighbor_place, syn_id );
-    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
-
-    /* Etape 2: le voisin prend la place de l'actuel */
-    retour = DB_Write ( domain, "UPDATE syns SET place='%d' WHERE syn_id='%d'", place, neighbor_syn_id );
-    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
-
+    DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn moved", RootNode );
   }
 /******************************************************************************************************************************/
@@ -473,7 +672,7 @@
                                         "(SELECT COUNT(*) FROM syns AS sub_syn WHERE syn.syn_id=sub_syn.parent_id) AS subsyn_count "
                                 "FROM syns AS syn "
                                 "INNER JOIN syns AS psyn ON psyn.syn_id=syn.parent_id "
-                                "WHERE syn.access_level<='%d' AND syn.syn_id!=1 ORDER BY syn.page", Json_get_int ( token, "access_level" ) );
+                                "WHERE syn.access_level<='%d' ORDER BY syn.page", Json_get_int ( token, "access_level" ) );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn list done", RootNode );
@@ -531,53 +730,57 @@
 
     if (Json_has_member ( url_param, "syn_page" ) )                                /* Récupération du synoptique via syn_page */
      { gchar *syn_page = Normaliser_chaine ( Json_get_string ( url_param, "syn_page" ) );
-       retour = DB_Read ( domain, RootNode, NULL,
-                          "SELECT syn_id, access_level, libelle FROM syns WHERE page='%s' AND access_level <= %d", syn_page, user_access_level );
+       retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_SHORT, RootNode, NULL,
+                                     "SELECT syn_id, access_level, libelle FROM syns WHERE page='%s'", syn_page );
        g_free(syn_page);
      }
     else                                                                              /* Sinon récupération du synoptique n°1 */
-     { retour = DB_Read ( domain, RootNode, NULL,
-                          "SELECT syn_id, access_level, libelle FROM syns WHERE syn_id=1 AND access_level <= %d", user_access_level );
+     { retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_SHORT, RootNode, NULL,
+                                     "SELECT syn_id, access_level, libelle FROM syns WHERE syn_id=1" );
      }
-
-    if ( !Json_has_member ( RootNode, "access_level" ))                                                      /* Si pas trouvé */
-     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown or denied", RootNode ); return; }
-
-    gint syn_id = Json_get_int ( RootNode, "syn_id" );
-    if ( syn_id <= 0 )                                                                                       /* Si pas trouvé */
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Syn is < 0", RootNode ); return; }
-/*---------------------------------------------- Lit les données du syn lui-meme ---------------------------------------------*/
-    DB_Read ( domain, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d' AND access_level<='%d'", syn_id, user_access_level);
 
     if ( !Json_has_member ( RootNode, "syn_id" ))                                                            /* Si pas trouvé */
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown", RootNode ); return; }
 
+    gint syn_access_level = Json_get_int ( RootNode, "access_level" );
+    if ( user_access_level < syn_access_level )                                                                /* Si interdit */
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Syn denied", RootNode ); return; }
+
+
+    gint syn_id = Json_get_int ( RootNode, "syn_id" );
+/*---------------------------------------------- Lit les données du syn lui-meme ---------------------------------------------*/
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, NULL, "SELECT * FROM syns WHERE syn_id='%d'", syn_id ); 
+
 /*---------------------------------------------- Envoi les données des synoptiques parents -----------------------------------*/
-    JsonArray *parents = Json_node_add_array ( RootNode, "parent_syns" );
+    JsonArray *parents = Json_add_array ( RootNode, "parent_syns" );
     gint cur_syn_id = syn_id;
     while ( cur_syn_id > 1 )                                                    /* Tant que n'est pas au top level synoptique */
-     { JsonNode *cur_syn = Json_node_create();
+     { JsonNode *cur_syn = Json_create();
        if (!cur_syn) break;
-       DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, cur_syn, NULL,
+       DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, cur_syn, NULL,
                             "SELECT syn_id, parent_id, page, image, libelle FROM syns WHERE syn_id=%d", cur_syn_id );
        Json_array_add_element ( parents, cur_syn );
        if (Json_has_member ( cur_syn, "parent_id" )) cur_syn_id = Json_get_int ( cur_syn, "parent_id" ); else break; /* si error */
      }
 
 /*-------------------------------------- Envoi les data des passerelles (synoptiques fils) -----------------------------------*/
-    DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, RootNode, "child_syns",
-                         "SELECT syn_id, page, libelle, image FROM syns "
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "child_syns",
+                         "SELECT syn_id, page, libelle, image, "
+                         "MEMSA_DEFAUT, MEMSA_DEFAUT_FIXE, MEMSA_ALARME, MEMSA_ALARME_FIXE, "
+                         "MEMSSB_ALERTE, MEMSSB_ALERTE_FIXE, MEMSSB_VEILLE, "
+                         "MEMSSP_DANGER, MEMSSP_DANGER_FIXE, MEMSSP_DERANGEMENT, MEMSSP_DERANGEMENT_FIXE "
+                         "FROM syns "
                          "WHERE parent_id='%d' AND syn_id!=1 AND access_level<='%d' ORDER BY place",
                          syn_id, user_access_level);
 
 /*-------------------------------------------------- Envoi les tableaux de la page -------------------------------------------*/
-    DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, RootNode, "tableaux",
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "tableaux",
                          "SELECT t.tableau_id, t.titre, t.mode, t.periode, t.period_lock FROM tableau AS t "
                          "INNER JOIN syns AS syn USING(syn_id) "
                          "WHERE t.syn_id=%d AND syn.access_level<=%d",
                          syn_id, user_access_level );
 /*-------------------------------------------------- Envoi les tableaux_map de la page ---------------------------------------*/
-    DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, RootNode, "tableaux_map",
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "tableaux_map",
                          "SELECT tableau_map.* FROM tableau_map "
                          "INNER JOIN tableau USING(`tableau_id`) "
                          "INNER JOIN syns AS syn USING(`syn_id`) "
@@ -585,7 +788,7 @@
                          syn_id, user_access_level );
 
 /*-------------------------------------------------- Envoi les visuels de la page --------------------------------------------*/
-    DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, RootNode, "visuels",
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "visuels",
                          "SELECT m.*,v.*,i.*,dls.tech_id AS dls_tech_id, "
                          "       dls.shortname AS dls_shortname, dls_owner.shortname AS dls_owner_shortname, "
                          "       dico.unite, dico.libelle AS input_libelle "
@@ -602,14 +805,21 @@
                          (Json_get_bool(RootNode,"mode_affichage") ? "layer" : "dls.name, place") );
 
 /*------------------------------------------------- Envoi l'état de tous les visuels du synoptique ---------------------------*/
-    Json_node_foreach_array_element ( RootNode, "visuels", VISUEL_Add_etat_to_json, domain );
+    VISUEL_Add_etats_to_json ( domain, RootNode, "visuels" );
 
 /*-------------------------------------------------- Envoi les horloges de la page -------------------------------------------*/
-    DB_Read_with_cache ( domain, SYNOPTIQUE_DB_CACHE_TIME, RootNode, "horloges",
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "horloges",
                          "SELECT DISTINCT horloge.tech_id, dls.name as dls_name FROM mnemos_HORLOGE AS horloge "
                          "INNER JOIN dls ON dls.tech_id=horloge.tech_id "
                          "INNER JOIN syns as syn ON dls.syn_id=syn.syn_id "
                          "WHERE dls.syn_id=%d AND syn.access_level<=%d",
+                         syn_id, user_access_level );
+
+/*-------------------------------------------------- Envoi les cameras de la page --------------------------------------------*/
+    DB_Read_with_cache ( domain, DB_CACHE_TTL_CONFIG, RootNode, "cameras",
+                         "SELECT sc.syn_camera_id, c.name AS camera_name, c.url FROM syn_cameras AS sc "
+                         "INNER JOIN cameras AS c USING(camera_id) "
+                         "WHERE sc.syn_id=%d AND c.access_level<=%d AND c.enable=1",
                          syn_id, user_access_level );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }

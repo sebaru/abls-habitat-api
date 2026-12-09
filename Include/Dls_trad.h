@@ -1,13 +1,13 @@
 /******************************************************************************************************************************/
 /* Include/Dls_trad.h   Déclaration structure internes des fonctions de conversion DLS -> C                                   */
-/* Projet Abls-Habitat version 4.7       Gestion d'habitat                                                14.07.2022 21:43:29 */
+/* Projet Abls-Habitat                   Gestion d'habitat                                                14.07.2022 21:43:29 */
 /* Auteur: LEFEVRE Sebastien                                                                                                  */
 /******************************************************************************************************************************/
 /*
  * Dls_trad.h
  * This file is part of Abls-Habitat
  *
- * Copyright (C) 1988-2025 - Sebastien LEFEVRE
+ * Copyright (C) 1988-2026 - Sébastien LEFÈVRE
  *
  * Watchdog is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,6 +37,7 @@
   { void *scan_instance;
     struct DOMAIN *domain;
     JsonNode *PluginNode;
+    gboolean dry_run;
     gchar *Error;
     gchar *Buffer;
     gint buffer_used;
