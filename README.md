@@ -75,6 +75,8 @@ The context depends on the console page the assistant was opened from:
 |---|---|---|---|
 | `dls_editor` | `tech_id`, `sourcecode`, `errorlog` (optional) | the module's current draft, recent compile errors, accessible synoptic pages (up to 200) | full source, DLS actions on this module only |
 | `dls_list` | none | DLS modules accessible to the user (up to 400, with page and enable state), accessible synoptic pages (up to 200) | DLS actions on any listed module |
+| `agent_list` | none | agent identifiers, classes, descriptions, servers, enable state and last known heartbeat (up to 400) | agent actions and open creation form |
+| `agent_detail` | `agent_tech_id` | the same inventory fields for the open agent | actions on this agent only |
 | `general` | none | none | text only |
 
 An unknown or missing type gives 400. A `dls_editor` module that does not exist or
@@ -97,6 +99,10 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   | `dls_enable` | `tech_id`, `enable` (JSON boolean) | `tech_id`, `shortname`, `name`, `enable` | `POST /dls/enable` |
   | `dls_restart` | `tech_id` | `tech_id`, `shortname`, `name` | `POST /dls/restart` |
   | `dls_set` | `tech_id`, at least one of `shortname`, `name`, `page` | `dls_id`, `tech_id`, `package`, `syn_id`, `page`, `shortname`, `name`, plus `old_page`, `old_shortname`, `old_name` | `POST /dls/set` (recompiles the module) |
+  | `agent_restart`, `agent_start`, `agent_stop`, `agent_test` | `agent_tech_id` | agent identity, class and server | `POST /agent/restart`, `/agent/start`, `/agent/stop`, `/agent/test` |
+  | `agent_enable`, `agent_log_level` | `agent_tech_id`, boolean `enable` or integer `log_level` (0–7) | agent identity, class, server and requested value | `POST /agent/enable`, `/agent/log_level` |
+  | `agent_delete` | `agent_tech_id` | identity, class, server and dependency counts | `DELETE /agent/delete` |
+  | `agent_create` | `agent_tech_id`, `classe`, optional `server_tech_id` | validated identifier, class and server | opens the existing creation form; no API call until the user submits it |
 
 - A proposal that cannot be applied gives `action: null` plus `action_error`.
   This covers an action unknown or not allowed on the page, an invalid tech_id,
@@ -108,6 +114,15 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
 The model never executes anything. The console shows the source as a draft in the
 editor, and asks for confirmation before calling the regular endpoint, which
 checks permissions again.
+
+Agent commands are asynchronous: an HTTP success means the request was sent,
+not that the agent reached the desired state. Deletion requires typing the agent
+identifier and rechecks the class, server, dependency counts and access to the
+associated DLS before execution. Servers and DLS agents cannot be deleted from
+the assistant. Mappings and references may remain after deletion. Creation
+requires the user to verify the server and complete the form. Do not enter
+passwords, tokens or other secrets in assistant messages; enter them only in
+the creation form. Agent context queries do not include configuration secrets.
 
 `POST /dls/rename`, `POST /dls/enable` and `POST /dls/restart` return 404 when the
 module does not exist, and 403 when its synoptic's access level is higher than the

@@ -17,6 +17,7 @@
  #define IA_STREAM_MAX_CONTENT 262144
  #define IA_ACTION_MAX_DLS 400
  #define IA_ACTION_MAX_SYN 200
+ #define IA_ACTION_MAX_AGENTS 400
 
  #define IA_MAX_TOKENS_SOURCE 4096
  #define IA_MAX_TOKENS_TEXT 1024
@@ -578,6 +579,92 @@ end:
     return(action);
   }
 
+ static JsonNode *IA_check_agent ( struct DOMAIN *domain, JsonObject *proposal, gint user_access_level, gchar **error )
+  { (void)user_access_level;
+    const gchar *tech_id = IA_object_get_string ( proposal, "agent_tech_id" );
+    const gchar *type = IA_object_get_string ( proposal, "action" );
+    JsonNode *agent = Json_create ();
+    if (!agent || !DB_Read ( domain, agent, NULL,
+                             "SELECT a.agent_tech_id, a.agent_classe, a.description, a.enable, a.log_level, "
+                             "s.agent_tech_id AS server_tech_id FROM agents a INNER JOIN agent_server s USING(server_uuid) "
+                             "WHERE a.agent_tech_id='%s' LIMIT 1", tech_id ))
+     { if (agent) Json_unref ( agent ); *error = g_strdup ( "Impossible de vérifier l'agent" ); return(NULL); }
+    if (!Json_has_member ( agent, "agent_tech_id" ))
+     { Json_unref ( agent ); *error = g_strdup ( "Agent introuvable" ); return(NULL); }
+    const gchar *classe = Json_get_string ( agent, "agent_classe" );
+    if (!strcmp ( type, "agent_delete" ) && (!strcasecmp ( classe, "dls" ) || !strcasecmp ( classe, "server" )))
+     { Json_unref ( agent ); *error = g_strdup ( "Cet agent ne peut pas être supprimé par l'assistant" ); return(NULL); }
+    if (!strcmp ( type, "agent_delete" ))
+     { JsonNode *impact = Json_create ();
+       if (!impact || !DB_Read ( domain, impact, NULL,
+           "SELECT (SELECT COUNT(*) FROM dls WHERE tech_id='%s') AS dls_count, "
+           "(SELECT COUNT(*) FROM mappings WHERE agent_tech_id='%s' OR tech_id='%s') AS mappings_count, "
+           "(SELECT COUNT(*) FROM dls WHERE tech_id<>'%s' AND LOCATE(CONCAT('%s', ':'), sourcecode)>0) AS references_count",
+           tech_id, tech_id, tech_id, tech_id, tech_id ))
+        { if (impact) Json_unref ( impact ); Json_unref ( agent );
+          *error = g_strdup ( "Impossible de vérifier les dépendances de l'agent" ); return(NULL); }
+       Json_add_int ( agent, "dls_count", Json_get_int ( impact, "dls_count" ) );
+       Json_add_int ( agent, "mappings_count", Json_get_int ( impact, "mappings_count" ) );
+       Json_add_int ( agent, "references_count", Json_get_int ( impact, "references_count" ) );
+       Json_unref ( impact );
+     }
+    if (!strcmp ( type, "agent_enable" ))
+     { gboolean enable;
+       if (!IA_get_boolean ( proposal, "enable", &enable ))
+        { Json_unref ( agent ); *error = g_strdup ( "Le champ enable doit être un booléen" ); return(NULL); }
+       if (!strcasecmp ( classe, "server" ))
+        { Json_unref ( agent ); *error = g_strdup ( "Un serveur ne peut pas être activé ou désactivé ici" ); return(NULL); }
+       if ((Json_get_int ( agent, "enable" ) != 0) == enable)
+        { Json_unref ( agent ); *error = g_strdup ( "L'agent est déjà dans cet état" ); return(NULL); }
+       Json_add_bool ( agent, "enable", enable );
+     }
+    if (!strcmp ( type, "agent_log_level" ))
+     { JsonNode *level = json_object_get_member ( proposal, "log_level" );
+       if (!level || !JSON_NODE_HOLDS_VALUE(level) || json_node_get_value_type(level) != G_TYPE_INT64 ||
+           json_node_get_int(level) < 0 || json_node_get_int(level) > 7)
+        { Json_unref ( agent ); *error = g_strdup ( "Le niveau de log doit être un entier de 0 à 7" ); return(NULL); }
+       Json_add_int ( agent, "old_log_level", Json_get_int ( agent, "log_level" ) );
+       Json_add_int ( agent, "log_level", json_node_get_int ( level ) );
+     }
+    return(agent);
+  }
+
+ static JsonNode *IA_check_agent_create ( struct DOMAIN *domain, JsonObject *proposal, gint user_access_level, gchar **error )
+  { (void)user_access_level;
+    const gchar *classe = IA_object_get_string ( proposal, "classe" );
+    const gchar *tech_id = IA_object_get_string ( proposal, "agent_tech_id" );
+    const gchar *classes[] = { "modbus", "phidget", "gpiod", "ups", "sms", "meteo", "audio", "imsg", "teleinfoedf", "shelly" };
+    gboolean valid = FALSE;
+    for (guint i = 0; classe && i < G_N_ELEMENTS(classes); i++)
+     { if (!strcmp ( classe, classes[i] )) valid = TRUE; }
+    if (!valid) { *error = g_strdup ( "Classe d'agent non prise en charge" ); return(NULL); }
+    JsonNode *existing = Json_create ();
+    if (!existing || !DB_Read ( domain, existing, NULL, "SELECT agent_tech_id FROM agents WHERE agent_tech_id='%s' LIMIT 1", tech_id ))
+     { if (existing) Json_unref ( existing ); *error = g_strdup ( "Impossible de vérifier l'identifiant" ); return(NULL); }
+    if (Json_has_member ( existing, "agent_tech_id" ))
+     { Json_unref ( existing ); *error = g_strdup ( "Cet identifiant existe déjà" ); return(NULL); }
+    Json_unref ( existing );
+    JsonNode *action = Json_create ();
+    Json_add_string ( action, "agent_tech_id", (gchar *)tech_id );
+    Json_add_string ( action, "classe", (gchar *)classe );
+    const gchar *server = IA_object_get_string ( proposal, "server_tech_id" );
+    if (server)
+     { if (!String_is_valid_tech_id ( (gchar *)server ))
+        { Json_unref ( action ); *error = g_strdup ( "Identifiant de serveur invalide" ); return(NULL); }
+       JsonNode *server_node = Json_create ();
+       if (!server_node || !DB_Read ( domain, server_node, NULL,
+                                     "SELECT server_uuid, agent_tech_id FROM agent_server WHERE agent_tech_id='%s' LIMIT 1", server ))
+        { if (server_node) Json_unref ( server_node ); Json_unref ( action );
+          *error = g_strdup ( "Impossible de vérifier le serveur" ); return(NULL); }
+       if (!Json_has_member ( server_node, "server_uuid" ))
+        { Json_unref ( server_node ); Json_unref ( action ); *error = g_strdup ( "Serveur introuvable" ); return(NULL); }
+       Json_add_string ( action, "server_uuid", Json_get_string ( server_node, "server_uuid" ) );
+       Json_add_string ( action, "server_tech_id", Json_get_string ( server_node, "agent_tech_id" ) );
+       Json_unref ( server_node );
+     }
+    return(action);
+  }
+
  struct IA_ACTION_DEF
   { const gchar *name;
     guint contexts;                                                                   /* Pages ou l'action est proposable */
@@ -587,6 +674,8 @@ end:
   };
  #define IA_CTX_DLS_EDITOR 0x01
  #define IA_CTX_DLS_LIST   0x02
+ #define IA_CTX_AGENT_LIST 0x04
+ #define IA_CTX_AGENT_DETAIL 0x08
 
  static const struct IA_ACTION_DEF IA_ACTIONS[] =
   { { "dls_rename", IA_CTX_DLS_EDITOR | IA_CTX_DLS_LIST, "old_tech_id",
@@ -602,6 +691,24 @@ end:
       "changer le nom court, la description ou le synoptique d'un module (ne mettre que les champs à changer, le module est "
       "recompilé): {\"action\":\"dls_set\",\"tech_id\":\"...\",\"shortname\":\"...\",\"name\":\"...\",\"page\":\"...\"}",
       IA_check_dls_set },
+    { "agent_restart", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "demander le redémarrage: {\"action\":\"agent_restart\",\"agent_tech_id\":\"...\"}", IA_check_agent },
+    { "agent_start", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "demander le démarrage sans changer l'activation: {\"action\":\"agent_start\",\"agent_tech_id\":\"...\"}", IA_check_agent },
+    { "agent_stop", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "demander l'arrêt sans désactiver: {\"action\":\"agent_stop\",\"agent_tech_id\":\"...\"}", IA_check_agent },
+    { "agent_enable", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "activer ou désactiver durablement: {\"action\":\"agent_enable\",\"agent_tech_id\":\"...\",\"enable\":true}", IA_check_agent },
+    { "agent_log_level", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "changer le niveau de log de 0 à 7 (debug=7): {\"action\":\"agent_log_level\",\"agent_tech_id\":\"...\",\"log_level\":7}", IA_check_agent },
+    { "agent_test", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "demander un test: {\"action\":\"agent_test\",\"agent_tech_id\":\"...\"}", IA_check_agent },
+    { "agent_delete", IA_CTX_AGENT_LIST | IA_CTX_AGENT_DETAIL, "agent_tech_id",
+      "supprimer un agent: {\"action\":\"agent_delete\",\"agent_tech_id\":\"...\"}", IA_check_agent },
+    { "agent_create", IA_CTX_AGENT_LIST, "agent_tech_id",
+      "ouvrir le formulaire de création, demander la classe et le tech_id si absents, jamais de secret; "
+      "server_tech_id est facultatif et ne doit être indiqué que si le serveur est connu: "
+      "{\"action\":\"agent_create\",\"agent_tech_id\":\"...\",\"classe\":\"gpiod\",\"server_tech_id\":\"...\"}", IA_check_agent_create },
   };
 /******************************************************************************************************************************/
 /* IA_prompt_actions: Decrit a l'IA les actions proposables dans un contexte                                                  */
@@ -640,7 +747,7 @@ end:
     else if (!String_is_valid_tech_id ( (gchar *)target ))
        *action_error = g_strdup ( "Les tech_id doivent contenir de 1 à 32 lettres, chiffres ou '_'" );
     else if (result->action_tech_id && strcasecmp ( target, result->action_tech_id ))
-       *action_error = g_strdup_printf ( "Seul le module ouvert (%s) est modifiable depuis cette page", result->action_tech_id );
+       *action_error = g_strdup_printf ( "Seul l'élément ouvert (%s) est modifiable depuis cette page", result->action_tech_id );
     else if ((action = def->check ( domain, object, result->user_access_level, action_error )))
        Json_add_string ( action, "action", (gchar *)def->name );
     if (proposal) Json_unref ( proposal );
@@ -1077,6 +1184,63 @@ end:
     ctx->audit_message = g_strdup ( "IA request" );
     return(TRUE);
   }
+
+ static gboolean IA_context_agents ( struct DOMAIN *domain, JsonNode *token, SoupServerMessage *msg, JsonNode *request,
+                                      struct IA_CONTEXT *ctx )
+  { (void)token;
+    const gchar *type = IA_object_get_string ( json_node_get_object ( request ), "type" );
+    gboolean detail = !strcmp ( type, "agent_detail" );
+    gchar *tech_id = detail ? Json_get_string ( request, "agent_tech_id" ) : NULL;
+    if (detail && !String_is_valid_tech_id ( tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid agent tech ID", NULL ); return(FALSE); }
+    JsonNode *agents = Json_create ();
+    gboolean ok = agents && (detail
+      ? DB_Read ( domain, agents, "agents",
+                  "SELECT a.agent_tech_id, a.agent_classe, a.description, a.enable, a.log_level, a.heartbeat_time, "
+                  "a.agent_alive, s.agent_tech_id AS server_tech_id FROM agents a INNER JOIN agent_server s USING(server_uuid) "
+                  "WHERE a.agent_tech_id='%s' LIMIT 1", tech_id )
+      : DB_Read ( domain, agents, "agents",
+                  "SELECT a.agent_tech_id, a.agent_classe, a.description, a.enable, a.log_level, a.heartbeat_time, "
+                  "a.agent_alive, s.agent_tech_id AS server_tech_id FROM agents a INNER JOIN agent_server s USING(server_uuid) "
+                  "ORDER BY a.agent_tech_id LIMIT %d", IA_ACTION_MAX_AGENTS + 1 ));
+    if (!ok)
+     { if (agents) Json_unref ( agents );
+       Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, NULL ); return(FALSE); }
+    JsonArray *list = Json_get_array ( agents, "agents" );
+    guint count = list ? json_array_get_length ( list ) : 0;
+    if (detail && !count)
+     { Json_unref ( agents ); Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Agent not found", NULL ); return(FALSE); }
+    g_string_append ( ctx->context, "Agents (identifiant | classe | description | serveur | activé | dernier état | heartbeat):\n" );
+    for (guint i = 0; i < count && i < IA_ACTION_MAX_AGENTS; i++)
+     { JsonNode *agent = json_array_get_element ( list, i );
+       if (detail) ctx->tech_id = g_strdup ( Json_get_string ( agent, "agent_tech_id" ) );
+       IA_append_field ( ctx->context, Json_get_string ( agent, "agent_tech_id" ) );
+       g_string_append ( ctx->context, " | " );
+       IA_append_field ( ctx->context, Json_get_string ( agent, "agent_classe" ) );
+       g_string_append ( ctx->context, " | " );
+       IA_append_field ( ctx->context, Json_get_string ( agent, "description" ) );
+       g_string_append ( ctx->context, " | " );
+       IA_append_field ( ctx->context, Json_get_string ( agent, "server_tech_id" ) );
+       g_string_append_printf ( ctx->context, " | %d | %d | ", Json_get_int ( agent, "enable" ),
+                                Json_get_int ( agent, "agent_alive" ) );
+       IA_append_field ( ctx->context, Json_get_string ( agent, "heartbeat_time" ) );
+       g_string_append_c ( ctx->context, '\n' );
+     }
+    if (count > IA_ACTION_MAX_AGENTS) g_string_append ( ctx->context, "(liste tronquée)\n" );
+    Json_unref ( agents );
+    guint action_context = detail ? IA_CTX_AGENT_DETAIL : IA_CTX_AGENT_LIST;
+    gchar *actions = IA_prompt_actions ( action_context, detail ? "Ces actions visent uniquement l'agent ouvert. " : "" );
+    ctx->system_prompt = g_strconcat ( IA_PROMPT_COMMON,
+      "Ne demande jamais de mot de passe, clé ou secret. L'état peut être périmé. Une commande envoyée ne prouve pas sa réussite. "
+      "Arrêter temporairement et désactiver sont différents; en cas d'ambiguïté demande une précision. ", actions, NULL );
+    g_free ( actions );
+    ctx->max_tokens = IA_MAX_TOKENS_TEXT;
+    ctx->result.action = TRUE;
+    ctx->result.action_context = action_context;
+    ctx->result.action_tech_id = ctx->tech_id;
+    ctx->audit_message = g_strdup ( detail ? "IA request on agent detail" : "IA request on agent list" );
+    return(TRUE);
+  }
 /******************************************************************************************************************************/
 /* IA_ASSISTANT_STATUS_request_get: Renvoie le fournisseur et le modele IA effectifs pour le domaine                         */
 /* Entree: Les parametres libsoup                                                                                             */
@@ -1119,6 +1283,8 @@ end:
     gboolean (*prepare)( struct DOMAIN *, JsonNode *, SoupServerMessage *, JsonNode *, struct IA_CONTEXT * ) = NULL;
          if (type && !strcmp ( type, "dls_editor" )) prepare = IA_context_dls_editor;
     else if (type && !strcmp ( type, "dls_list" ))   prepare = IA_context_dls_list;
+    else if (type && !strcmp ( type, "agent_list" )) prepare = IA_context_agents;
+    else if (type && !strcmp ( type, "agent_detail" )) prepare = IA_context_agents;
     else if (type && !strcmp ( type, "general" ))    prepare = IA_context_general;
     if (!prepare) { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Unknown IA assistant context", NULL ); return; }
 

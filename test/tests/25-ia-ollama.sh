@@ -67,6 +67,9 @@ class H(BaseHTTPRequestHandler):
             elif "MODE_LIST" in prompt:
                 listed = any("\nTEST_DLS | " in m["content"] for m in body["messages"][:-1])
                 self.chunk("listed" if listed else "missing", "stop")
+            elif "MODE_AGENT_CONTEXT" in prompt:
+                context = "\n".join(m["content"] for m in body["messages"][:-1])
+                self.chunk("safe" if "TEST_PHIDGET" in context and "SENTINEL_PASSWORD_9821" not in context else "unsafe", "stop")
             elif "MODE_LOOSE" in prompt:
                 self.chunk("Voici le module corrigé :\n  ```DLS \n/* module corrige, assez long pour etre complet */\n  ```\nFin.", "stop")
             elif "MODE_UNTAGGED" in prompt:
@@ -96,6 +99,7 @@ EDITOR_SOURCE="/* Module de test de l'assistant, source actuel */"
 chat_request() {
     jq -cn --arg type "$1" --arg message "$2" --arg tech_id "${3:-TEST_DLS}" --arg source "${EDITOR_SOURCE}" \
        '{message:$message, context:(if $type == "dls_editor" then {type:$type, tech_id:$tech_id, sourcecode:$source}
+                                    elif $type == "agent_detail" then {type:$type, agent_tech_id:$tech_id}
                                     else {type:$type} end)}'
 }
 # stream_call <fichier entêtes> <max-time> <requête>: corps SSE sur stdout
@@ -294,6 +298,48 @@ DONE=$(json_action general '{"action":"dls_restart","tech_id":"TEST_DLS"}')
 [[ $(db_domain_query "SELECT CONCAT_WS('|', syn_id, shortname, name, enable) FROM dls WHERE tech_id='TEST_DLS';") == "${DLS_ROW_BEFORE}" ]]
 check $? "Les actions proposées ne modifient pas le module"
 db_domain_query "DELETE FROM syns WHERE page='TEST_SYN_IA';" >/dev/null
+
+# =============================================================================
+# TEST: contexte agents et actions sans exécution
+# =============================================================================
+log_info "Test: assistant contexte et actions agents"
+db_domain_query "UPDATE agent_phidget SET password='SENTINEL_PASSWORD_9821' WHERE agent_tech_id='TEST_PHIDGET';" >/dev/null
+DONE=$(done_call "$(chat_request agent_list MODE_AGENT_CONTEXT)")
+assert_json_field "${DONE}" "reply" "safe" "Le contexte inclut l'agent mais pas son mot de passe"
+db_domain_query "UPDATE agent_phidget SET password='' WHERE agent_tech_id='TEST_PHIDGET';" >/dev/null
+DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_restart","agent_tech_id":"TEST_PHIDGET"}')")
+assert_json_field "${DONE}" "action.action" "agent_restart" "agent_list propose le redémarrage"
+assert_json_field "${DONE}" "action.agent_tech_id" "TEST_PHIDGET" "agent_list identifie l'agent"
+assert_json_field "${DONE}" "action.agent_classe" "phidget" "agent_list renvoie la classe"
+DONE=$(done_call "$(chat_request agent_detail 'MODE_JSON {"action":"agent_log_level","agent_tech_id":"TEST_PHIDGET","log_level":7}' TEST_PHIDGET)")
+assert_json_field "${DONE}" "action.log_level" "7" "agent_detail propose le niveau de log"
+for CASE in '{"action":"agent_enable","agent_tech_id":"TEST_PHIDGET","enable":"true"}' \
+            '{"action":"agent_log_level","agent_tech_id":"TEST_PHIDGET","log_level":"7"}' \
+            '{"action":"agent_restart","agent_tech_id":"NO_SUCH_AGENT"}' \
+            '{"action":"agent_create","agent_tech_id":"TEST_PHIDGET","classe":"phidget"}' \
+            '{"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"gpiod","server_tech_id":"NO_SUCH_SERVER"}' \
+            '{"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"server"}'; do
+    DONE=$(done_call "$(chat_request agent_list "MODE_JSON ${CASE}")")
+    [[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+    check $? "agent_list refuse ${CASE}"
+done
+DONE=$(done_call "$(chat_request agent_detail 'MODE_JSON {"action":"agent_restart","agent_tech_id":"SYS"}' TEST_PHIDGET)")
+[[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+check $? "agent_detail refuse un autre agent"
+DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"gpiod"}')")
+assert_json_field "${DONE}" "action.classe" "gpiod" "agent_list propose le formulaire de création"
+db_domain_query "INSERT INTO agent_server (server_uuid, agent_tech_id, description) VALUES ('ffffffff-0000-0000-0000-0000000000bb', 'TEST_ASSIST_SERVER', 'Serveur IA');" >/dev/null
+DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"gpiod","server_tech_id":"TEST_ASSIST_SERVER"}')")
+assert_json_field "${DONE}" "action.server_uuid" "ffffffff-0000-0000-0000-0000000000bb" "agent_create préremplit le serveur vérifié"
+db_domain_query "DELETE FROM agent_server WHERE agent_tech_id='TEST_ASSIST_SERVER';" >/dev/null
+assert_db_count agents 0 "La proposition ne crée pas d'agent" "agent_tech_id='NEW_AGENT'"
+DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_delete","agent_tech_id":"TEST_PHIDGET"}')")
+assert_json_field "${DONE}" "action.action" "agent_delete" "agent_list propose une suppression"
+[[ $(jq -r '.action | has("dls_count") and has("mappings_count") and has("references_count")' <<< "${DONE}") == true ]]
+check $? "Suppression : aperçu des dépendances"
+assert_db_count agents 1 "La proposition ne supprime pas l'agent" "agent_tech_id='TEST_PHIDGET'"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "$(chat_request agent_detail test NO_SUCH_AGENT)")
+assert_http_status 404 "agent_detail inconnu → HTTP 404"
 
 # =============================================================================
 # TEST: contexte general - ni action ni source

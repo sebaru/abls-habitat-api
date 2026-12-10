@@ -16,6 +16,7 @@ source "${SCRIPT_DIR}/../lib/test-utils.sh"
 log_suite "Suite 09 - Agents"
 
 ADMIN_TOKEN=$(make_admin_token)
+USER_TOKEN=$(make_user_token)
 READONLY_TOKEN=$(make_readonly_token)
 
 log_info "Test: GET /log/facility/list"
@@ -388,6 +389,12 @@ done
 # TEST: POST /agent/upgrade
 # =============================================================================
 log_info "Test: POST /agent/upgrade - envoi commande upgrade"
+RESPONSE=$(api_call POST /agent/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"agent_tech_id":"TEST_PHIDGET","enable":"true"}')
+assert_http_status 400 "POST /agent/enable refuse une valeur non booléenne"
+RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"agent_tech_id":"TEST_PHIDGET","log_level":"7"}')
+assert_http_status 400 "POST /agent/log_level refuse une valeur non entière"
 RESPONSE=$(api_call POST /agent/upgrade "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"agent_tech_id":"TEST_PHIDGET"}')
 
@@ -442,7 +449,19 @@ db_domain_query "INSERT INTO agent_phidget (server_uuid, agent_tech_id, descript
 
 AGENT_CNT_BEFORE=$(db_domain_query "SELECT COUNT(*) FROM agents;")
 RESPONSE=$(api_call DELETE /agent/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"agent_tech_id\":\"${TEMP_AGENT_TECH_ID}\"}")
+    "{\"agent_tech_id\":\"${TEMP_AGENT_TECH_ID}\",\"expected_agent_classe\":\"phidget\",\"expected_server_tech_id\":\"test-agent-host\",\"dls_count\":0,\"mappings_count\":1,\"references_count\":0}")
+assert_http_status 409 "DELETE /agent/delete refuse un aperçu de dépendances périmé"
+assert_db_count agents 1 "Aperçu périmé ne supprime pas l'agent" "agent_tech_id='${TEMP_AGENT_TECH_ID}'"
+db_domain_query "INSERT INTO syns (parent_id, libelle, page, access_level) VALUES (1, 'Agent protégé', 'TEST_AGENT_PROTECTED', 9);" >/dev/null
+PROTECTED_SYN_ID=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_AGENT_PROTECTED';")
+db_domain_query "INSERT INTO dls (syn_id, tech_id, name, shortname) VALUES (${PROTECTED_SYN_ID}, '${TEMP_AGENT_TECH_ID}', 'Agent protégé', 'Agent');" >/dev/null
+RESPONSE=$(api_call DELETE /agent/delete "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"agent_tech_id\":\"${TEMP_AGENT_TECH_ID}\",\"expected_agent_classe\":\"phidget\",\"expected_server_tech_id\":\"test-agent-host\",\"dls_count\":1,\"mappings_count\":0,\"references_count\":0}")
+assert_http_status 403 "DELETE assistant refuse un DLS associé inaccessible"
+assert_db_count agents 1 "DLS inaccessible ne supprime pas l'agent" "agent_tech_id='${TEMP_AGENT_TECH_ID}'"
+db_domain_query "DELETE FROM dls WHERE tech_id='${TEMP_AGENT_TECH_ID}'; DELETE FROM syns WHERE syn_id=${PROTECTED_SYN_ID};" >/dev/null
+RESPONSE=$(api_call DELETE /agent/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"agent_tech_id\":\"${TEMP_AGENT_TECH_ID}\",\"expected_agent_classe\":\"phidget\",\"expected_server_tech_id\":\"test-agent-host\",\"dls_count\":0,\"mappings_count\":0,\"references_count\":0}")
 
 assert_http_status 200 "DELETE /agent/delete → HTTP 200"
 

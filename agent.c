@@ -478,6 +478,34 @@
        return;
      }
 
+    if (Json_has_member ( request, "expected_agent_classe" ))
+     { gchar *expected_classe = Json_get_string ( request, "expected_agent_classe" );
+       gchar *expected_server = Json_get_string ( request, "expected_server_tech_id" );
+       if (!expected_classe || !expected_server || !strcmp ( agent_classe, "server" ) ||
+           strcmp ( expected_classe, agent_classe ) || strcmp ( expected_server, server_tech_id ))
+        { Http_Send_json_response ( msg, SOUP_STATUS_CONFLICT, "Agent changed; request a new proposal", Agent_node ); return; }
+       JsonNode *impact = Json_create ();
+       if (!impact || !DB_Read ( domain, impact, NULL,
+           "SELECT (SELECT COUNT(*) FROM dls WHERE tech_id='%s') AS dls_count, "
+           "(SELECT COUNT(*) FROM mappings WHERE agent_tech_id='%s' OR tech_id='%s') AS mappings_count, "
+           "(SELECT COUNT(*) FROM dls WHERE tech_id<>'%s' AND LOCATE(CONCAT('%s', ':'), sourcecode)>0) AS references_count, "
+           "(SELECT COUNT(*) FROM dls d INNER JOIN syns s USING(syn_id) WHERE d.tech_id='%s' AND s.access_level>%d) AS denied",
+           agent_tech_id, agent_tech_id, agent_tech_id, agent_tech_id, agent_tech_id,
+           agent_tech_id, Json_get_int ( token, "access_level" ) ))
+        { if (impact) Json_unref ( impact );
+          Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, Agent_node ); return; }
+       gboolean denied = Json_get_int ( impact, "denied" ) != 0;
+       gboolean changed = !Json_has_member ( request, "dls_count" ) || !Json_has_member ( request, "mappings_count" ) ||
+                          !Json_has_member ( request, "references_count" ) ||
+                          Json_get_int ( request, "dls_count" ) != Json_get_int ( impact, "dls_count" ) ||
+                          Json_get_int ( request, "mappings_count" ) != Json_get_int ( impact, "mappings_count" ) ||
+                          Json_get_int ( request, "references_count" ) != Json_get_int ( impact, "references_count" );
+       Json_unref ( impact );
+       if (denied)
+        { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Associated DLS access denied", Agent_node ); return; }
+       if (changed)
+        { Http_Send_json_response ( msg, SOUP_STATUS_CONFLICT, "Dependencies changed; request a new proposal", Agent_node ); return; }
+     }
 
     gboolean retour = DB_Write ( domain, "DELETE FROM agent_%s WHERE agent_tech_id='%s'", agent_classe, agent_tech_id );
     retour &= Dls_remove_plugin ( domain, agent_tech_id );
