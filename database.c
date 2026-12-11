@@ -91,12 +91,14 @@
 /******************************************************************************************************************************/
  static gint DB_Pool_take ( struct DOMAIN *domain )
   { if (!domain) return(-1);
-                                            /* Slots figés par DB_Pool_init avant publication du domaine: lecture sans verrou */
     for (gint i=0; i<DATABASE_POOL_SIZE; i++)
-     { if ( domain->db_slot[i].db_mysql && g_mutex_trylock ( &domain->db_slot[i].db_mutex ) ) return(i); }
+     { if (g_mutex_trylock ( &domain->db_slot[i].db_mutex ))
+        { if (domain->db_slot[i].db_mysql) return(i);
+          g_mutex_unlock ( &domain->db_slot[i].db_mutex );
+        }
+     }
 
-    Info ( __func__, "database", domain->uuid, LOG_ERR, "%s",
-          (domain->db_slot[0].db_mysql ? "All pool are busy." : "No pool available.") );
+    Info ( __func__, "database", domain->uuid, LOG_ERR, "No database connection available." );
     return(-1);
   }
 /******************************************************************************************************************************/
@@ -109,6 +111,68 @@
     if (i<0 || i>=DATABASE_POOL_SIZE) return;
 
     g_mutex_unlock ( &domain->db_slot[i].db_mutex );
+  }
+/******************************************************************************************************************************/
+/* DB_Transaction_begin: Réserve un slot et démarre une transaction SQL en mode SERIALIZABLE                                   */
+/* Entrée: le domaine concerné                                                                                                 */
+/* Sortie: le numéro du slot réservé, ou -1 si la transaction n'a pas pu démarrer                                               */
+/******************************************************************************************************************************/
+ gint DB_Transaction_begin ( struct DOMAIN *domain )
+  { gint slot = DB_Pool_take ( domain );
+    if (slot < 0) return(-1);
+    MYSQL *mysql = domain->db_slot[slot].db_mysql;
+    my_bool reconnect = FALSE;
+    if (mysql_options ( mysql, MYSQL_OPT_RECONNECT, &reconnect ) ||
+        mysql_query ( mysql, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE" ) ||
+        mysql_query ( mysql, "START TRANSACTION" ))
+     { g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", mysql_error(mysql) );
+       Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot start transaction: %s", domain->mysql_last_error );
+       reconnect = TRUE;
+       if (mysql_options ( mysql, MYSQL_OPT_RECONNECT, &reconnect ))
+        { mysql_close ( mysql ); domain->db_slot[slot].db_mysql = NULL; }
+       DB_Pool_unlock ( domain, slot );
+       return(-1);
+     }
+    return(slot);
+  }
+/******************************************************************************************************************************/
+/* DB_Transaction_query: Exécute une requête SQL dans une transaction ouverte                                                  */
+/* Entrées: le domaine, le slot réservé, le format SQL et ses paramètres                                                        */
+/* Sortie: TRUE si la requête a réussi, FALSE sinon                                                                             */
+/******************************************************************************************************************************/
+ gboolean DB_Transaction_query ( struct DOMAIN *domain, gint slot, const gchar *format, ... )
+  { va_list ap;
+    va_start ( ap, format );
+    gchar *query = g_strdup_vprintf ( format, ap );
+    va_end ( ap );
+    MYSQL *mysql = domain->db_slot[slot].db_mysql;
+    gboolean ok = !mysql_query ( mysql, query );
+    if (!ok)
+     { g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", mysql_error(mysql) );
+       Info ( __func__, "database", domain->uuid, LOG_ERR, "Transaction failed: %s for '%s'", domain->mysql_last_error, query );
+     }
+    g_free ( query );
+    return(ok);
+  }
+/******************************************************************************************************************************/
+/* DB_Transaction_end: Termine une transaction et libère son slot SQL                                                         */
+/* Entrées: le domaine, le slot réservé, TRUE pour valider ou FALSE pour annuler                                                */
+/* Sortie: TRUE si la transaction a été terminée, FALSE en cas d'erreur                                                        */
+/******************************************************************************************************************************/
+ gboolean DB_Transaction_end ( struct DOMAIN *domain, gint slot, gboolean commit )
+  { MYSQL *mysql = domain->db_slot[slot].db_mysql;
+    gboolean ok = DB_Transaction_query ( domain, slot, commit ? "COMMIT" : "ROLLBACK" );
+    gboolean usable = ok;
+    if (!ok && commit) usable = DB_Transaction_query ( domain, slot, "ROLLBACK" );
+    my_bool reconnect = TRUE;
+    if (usable && mysql_options ( mysql, MYSQL_OPT_RECONNECT, &reconnect ))
+     { Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot restore database reconnect option" );
+       usable = FALSE;
+     }
+    if (!usable)
+     { mysql_close ( mysql ); domain->db_slot[slot].db_mysql = NULL; ok = FALSE; }
+    DB_Pool_unlock ( domain, slot );
+    return(ok);
   }
 /******************************************************************************************************************************/
 /* DB_Arch_Pool_take: Prend un token dans le pool de connexion base de données d'archivage                                    */
@@ -250,7 +314,7 @@
 /* DB_Pool_init: Alloue un pool de connexion vers la base de données du domain en parametre                                   */
 /* Entrée: le json representant le domaine                                                                                    */
 /* Sortie: FALSE si erreur                                                                                                    */
-/* Appelée une seule fois par DOMAIN_Load_one, avant publication du domaine. Les slots sont ensuite figés jusqu'à DB_Pool_end */
+/* Appelée une seule fois par DOMAIN_Load_one, avant publication du domaine.                                                  */
 /******************************************************************************************************************************/
  gboolean DB_Pool_init ( struct DOMAIN *domain )
   { if (!domain)
