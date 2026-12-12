@@ -661,7 +661,6 @@ CREATE TABLE IF NOT EXISTS `dls` (
   `enable`        BOOLEAN      NOT NULL DEFAULT '0',
   `compil_date`   DATETIME     NOT NULL DEFAULT NOW(),
   `compil_time`   INT(11)      NOT NULL DEFAULT '0',
-  `compil_status` BOOLEAN      NOT NULL DEFAULT '0',
   `compil_user`   VARCHAR(64)  NOT NULL DEFAULT '',
   `error_count`   INT(11)      NOT NULL DEFAULT '0',
   `warning_count` INT(11)      NOT NULL DEFAULT '0',
@@ -674,11 +673,11 @@ CREATE TABLE IF NOT EXISTS `dls` (
   CONSTRAINT `fk_dls_syn_id` FOREIGN KEY (`syn_id`) REFERENCES `syns` (`syn_id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000;
 
-INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`, `compil_status`)
-VALUES (1, 1, 'Système', 'Système', 'SYS', 0, 0);
+INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`)
+VALUES (1, 1, 'Système', 'Système', 'SYS', 0);
 
-INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`, `compil_status`, `sourcecode`)
-VALUES (10000, 1, 'Programme de Test', 'TestDLS', 'TEST_DLS', 0, 0, '/* Programme de test fonctionnel */');
+INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`, `sourcecode`)
+VALUES (10000, 1, 'Programme de Test', 'TestDLS', 'TEST_DLS', 0, '/* Programme de test fonctionnel */');
 
 -- =============================================================================
 -- TABLE: dls_packages + dls_params
@@ -1260,4 +1259,6 @@ SELECT 1, c.camera_id FROM `cameras` c WHERE c.name = 'Camera-Test-01' LIMIT 1;
 -- =============================================================================
 -- Revenir sur la base master
 -- =============================================================================
+-- Colonne historique pour verifier sa suppression lors de la migration vers la v132.
+ALTER TABLE `dls` ADD COLUMN `compil_status` BOOLEAN NOT NULL DEFAULT '0';
 USE master;

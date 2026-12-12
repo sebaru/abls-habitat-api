@@ -224,7 +224,7 @@
     }
 
     if (!Json_has_member( PluginNode, "package" ))
-    { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': tech_id not not found", tech_id );
+    { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': package not found", tech_id );
       return(FALSE);
     }
 
@@ -237,7 +237,7 @@
        Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': is not a package. Using sourcecode from database", tech_id );
        DB_Read ( domain, PluginNode, NULL, "SELECT sourcecode FROM dls WHERE tech_id='%s'", tech_id );
        if (!Json_has_member( PluginNode, "sourcecode" ))
-        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': sourcode not not found in database.", tech_id );
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': sourcode not found in database.", tech_id );
           return(FALSE);
         }
        return(TRUE);

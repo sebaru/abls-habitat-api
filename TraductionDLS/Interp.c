@@ -702,22 +702,22 @@ end:
 /* Entrée: le domaine d'application et le PluginNode                                                                          */
 /* Sortie: résultat dans le PluginNode                                                                                        */
 /******************************************************************************************************************************/
- void Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode, gboolean dry_run )
+ gboolean Dls_traduire_plugin ( struct DOMAIN *domain, JsonNode *PluginNode )
   { struct ALIAS *alias;
     GSList *liste;
 
     if (!PluginNode)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "DLS_TRAD PluginNode Error (is null)" );
-       return;
+       return(FALSE);
      }
     gint compil_top       = Global.Top;
+    gboolean dry_run      = Json_get_bool ( PluginNode, "dry_run" );
     gchar *plugin_tech_id = Json_get_string ( PluginNode, "tech_id" );
-    Json_add_int ( PluginNode, "error_count",   0 );
-    Json_add_int ( PluginNode, "warning_count", 0 );
+    Json_add_string ( PluginNode, "errorlog", "No error" );
+    Json_add_int  ( PluginNode, "error_count",   0 );
+    Json_add_int  ( PluginNode, "warning_count", 0 );
 
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Starting traduction.", plugin_tech_id );
-    if (!dry_run)
-     { DB_Write ( domain, "UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id='%s'", plugin_tech_id ); }
 /*********************************** Prépare la détection des bits unused en base de données **********************************/
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Preparing DB to detect unused bits", plugin_tech_id );
     if (!dry_run)
@@ -740,7 +740,12 @@ end:
 
 /************************************************ Charge un scanner ***********************************************************/
     struct DLS_TRAD *Dls_scanner = New_scanner ( domain, PluginNode );
-    if (!Dls_scanner) return;
+    if (!Dls_scanner)
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to create scanner", plugin_tech_id );
+       Json_add_string ( PluginNode, "errorlog", "Unable to create scanner" );
+       Json_add_int ( PluginNode, "error_count", 1 );
+       return(FALSE);
+     }
     Dls_scanner->dry_run = dry_run;
 
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Parsing in progress", plugin_tech_id );
@@ -750,9 +755,9 @@ end:
     FILE *rc = fmemopen ( sourcecode, strlen(sourcecode), "r" );              /* Source isolé en mémoire, pas de fichier disque */
     if (!rc)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': fmemopen source error (%s)", plugin_tech_id, strerror(errno) );
-       Json_add_string ( PluginNode, "compil_error", "Open source memory stream error" );
+       Json_add_string ( PluginNode, "errorlog", "Open source memory stream error" );
        End_scanner ( domain, Dls_scanner );
-       return;
+       return(FALSE);
      }
 
     Emettre( Dls_scanner->scan_instance, " #include <abls-agent-dls/dls_plugin.h>\n" );
@@ -843,13 +848,13 @@ end:
     Emettre( Dls_scanner->scan_instance, chaine );                                                    /* Ecriture du prologue */
     fclose(rc);
 
+    Json_add_string ( PluginNode, "errorlog",    Dls_scanner->Error );
+    Json_add_int    ( PluginNode, "error_count", Dls_scanner->nbr_erreur );
+
     if (Dls_scanner->nbr_erreur)
-     { Json_add_bool   ( PluginNode, "compil_status", TRUE );                             /* compil ok but errors in dls */
-       Json_add_string ( PluginNode, "errorlog", Dls_scanner->Error );
-       Json_add_int    ( PluginNode, "error_count", Dls_scanner->nbr_erreur );
-       Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': %d errors found", plugin_tech_id, Dls_scanner->nbr_erreur );
+     { Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': %d errors found", plugin_tech_id, Dls_scanner->nbr_erreur );
        End_scanner ( domain, Dls_scanner );
-       return;
+       return(TRUE);
      }
 
     Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': No parsing error, starting mnemonique import", plugin_tech_id );
@@ -1053,12 +1058,12 @@ end:
 
 /*-------------------------------------- Fin de traduction sans erreur + import mnemo ok -------------------------------------*/
     gint compil_time = Global.Top - compil_top;
-    Json_add_int    ( PluginNode, "warning_count", Dls_scanner->nbr_erreur );
-    Json_add_string ( PluginNode, "errorlog",      Dls_scanner->Error );
-    Json_add_bool   ( PluginNode, "compil_status", TRUE );
+    Json_add_int    ( PluginNode, "warning_count", Dls_scanner->nbr_erreur ); /* A ce niveau, ce sont des warning pas des err */
+    Json_add_string ( PluginNode, "errorlog",      Dls_scanner->Error );                               /* Recopie des warning */
     Json_add_int    ( PluginNode, "compil_time",   compil_time );
-    Json_add_string ( PluginNode, "codec",         Dls_scanner->Buffer );                     /* Sauvegarde dans le Json */
+    Json_add_string ( PluginNode, "codec",         Dls_scanner->Buffer );                          /* Sauvegarde dans le Json */
     End_scanner ( domain, Dls_scanner );
     Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Compiled in %03.1fs", plugin_tech_id, compil_time/10.0 );
+    return(TRUE);
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

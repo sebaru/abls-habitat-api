@@ -57,50 +57,72 @@
 /* Entrée: le domaine d'application, l'utilisateur générateur de l'évènement et le PluginNode                                 */
 /* Sortie: FALSE si la sauvegarde échoue                                                                                      */
 /******************************************************************************************************************************/
- gboolean Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode )
+ static gboolean Dls_save_plugin ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode )
   { gchar *tech_id = Json_get_string ( PluginNode, "tech_id" );
     if (!tech_id) return(FALSE);
-
+    gboolean retour = TRUE;
     if (Json_has_member ( PluginNode, "sourcecode" ))
      { gchar *sourcecode = Normaliser_chaine ( Json_get_string ( PluginNode, "sourcecode" ) );
        if (!sourcecode)
-        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize source code", tech_id ); return(FALSE); }
-       gboolean saved = DB_Write ( domain, "UPDATE dls SET sourcecode='%s' WHERE tech_id='%s'", sourcecode, tech_id );
-       g_free(sourcecode);
-       if (!saved)
-        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save source code: %s", tech_id, domain->mysql_last_error ); return(FALSE); }
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize source code", tech_id ); }
+       else
+        { gboolean saved = DB_Write ( domain, "UPDATE dls SET sourcecode='%s' WHERE tech_id='%s'", sourcecode, tech_id );
+          g_free(sourcecode);
+          if (!saved)
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save source code: %s", tech_id, domain->mysql_last_error );
+             retour = FALSE;
+           }
+        }
      }
 
-    gchar *errorlog = NULL, *codec = NULL;
-    if (Json_has_member ( PluginNode, "errorlog" ))   errorlog   = Normaliser_chaine ( Json_get_string ( PluginNode, "errorlog" ) );
-    if (Json_has_member ( PluginNode, "codec" ))      codec      = Normaliser_chaine ( Json_get_string ( PluginNode, "codec" ) );
-    if ((Json_has_member ( PluginNode, "errorlog" ) && !errorlog) ||
-        (Json_has_member ( PluginNode, "codec" ) && !codec))
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize compilation output", tech_id );
-       g_free ( errorlog );
-       g_free ( codec );
-       return(FALSE);
+    if (Json_has_member ( PluginNode, "errorlog" ))
+     { gchar *errorlog = Normaliser_chaine ( Json_get_string ( PluginNode, "errorlog" ) );
+       if (!errorlog)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize errorlog output", tech_id ); }
+       else
+        { gboolean saved = DB_Write ( domain, "UPDATE dls SET errorlog='%s' WHERE tech_id='%s'", errorlog, tech_id );
+          g_free(errorlog);
+          if (!saved)
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save errorlog: %s", tech_id, domain->mysql_last_error );
+             retour = FALSE;
+           }
+        }
      }
 
-    gboolean saved = DB_Write ( domain, "UPDATE dls SET compil_status='%d', compil_date = NOW(), compil_time = '%d', compil_user='%s', "
-                               "nbr_ligne = LENGTH(`sourcecode`)-LENGTH(REPLACE(`sourcecode`,'\n',''))+1, codec='%s', errorlog='%s', "
-                               "error_count='%d', warning_count='%d' "
-                               "WHERE tech_id='%s'",
-                               Json_get_bool ( PluginNode, "compil_status" ),
-                               Json_get_int  ( PluginNode, "compil_time" ),
-                               (token ? Json_get_string ( token, "preferred_username" ) : "système"),
-                               (codec ? codec : "No CodeC error"),
-                               (errorlog ? errorlog : "No ErrorLog error"),
-                               Json_get_int ( PluginNode, "error_count" ),
-                               Json_get_int ( PluginNode, "warning_count" ),
-                               tech_id );
-    if (errorlog) g_free(errorlog);
-    if (codec)    g_free(codec);
-    DB_Cache_invalidate ( domain );                  /* La compilation réécrit mnemos, dictionnaire et syns_motifs */
-    if (!saved)
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save compilation: %s", tech_id, domain->mysql_last_error ); return(FALSE); }
-    Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': New source code saved in database", tech_id );
-    return(TRUE);
+    if (Json_has_member ( PluginNode, "codec" ))
+     { gchar *codec = Normaliser_chaine ( Json_get_string ( PluginNode, "codec" ) );
+       if (!codec)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize codec output", tech_id ); }
+       else
+        { gboolean saved = DB_Write ( domain, "UPDATE dls SET codec='%s' WHERE tech_id='%s'", codec, tech_id );
+          g_free(codec);
+          if (!saved)
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save codec: %s", tech_id, domain->mysql_last_error );
+             retour = FALSE;
+           }
+        }
+     }
+    return(retour);
+  }
+/******************************************************************************************************************************/
+/* Dls_save_metadata: Sauvegarde les metadata du plugin                                                                       */
+/* Entrée: le domaine d'application, l'utilisateur générateur de l'évènement et le PluginNode                                 */
+/* Sortie: FALSE si la sauvegarde échoue                                                                                      */
+/******************************************************************************************************************************/
+ static gboolean Dls_save_metadata ( struct DOMAIN *domain, JsonNode *token, JsonNode *PluginNode )
+  { gchar *tech_id = Json_get_string ( PluginNode, "tech_id" );
+    if (!tech_id) return(FALSE);
+    return ( DB_Write ( domain,
+                        "UPDATE dls SET compil_date = NOW(), compil_time = '%d', compil_user='%s', "
+                        "nbr_ligne = LENGTH(`sourcecode`)-LENGTH(REPLACE(`sourcecode`,'\n',''))+1, "
+                        "error_count='%d', warning_count='%d' "
+                        "WHERE tech_id='%s'",
+                        Json_get_int  ( PluginNode, "compil_time" ),
+                        (token ? Json_get_string ( token, "preferred_username" ) : "système"),
+                        Json_get_int ( PluginNode, "error_count" ),
+                        Json_get_int ( PluginNode, "warning_count" ),
+                        tech_id )
+           );
   }
 /******************************************************************************************************************************/
 /* Dls_commit_plugin: Commit un plugin dans GIT                                                                               */
@@ -211,28 +233,55 @@ end:
     if (!String_is_valid_tech_id ( tech_id ))
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "Missing or invalid plugin tech_id" ); return; }
 
+    Json_add_bool ( plugin, "dry_run", dry_run );
+
     if (Dls_Apply_package ( domain, plugin ) == FALSE)
-     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Error when applying package / sourcode. Dropping.", tech_id ); return; }
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Error when applying package / sourcecode.", tech_id );
+      Json_add_string ( plugin, "errorlog", "Error when applying package." );
+      Json_add_int    ( plugin, "error_count", 1 );
+      if (!dry_run)
+        { if (Dls_save_metadata ( domain, token, plugin ) == FALSE)
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save metadata", tech_id ); }
+        }
+       return;
+     }
 
-    Dls_Apply_params ( domain, plugin );
-    Dls_traduire_plugin ( domain, plugin, dry_run );       /* Le résultat de la traduction est dans le pluginNode directement */
-    if (dry_run) return;
-    if (!Dls_save_plugin ( domain, token, plugin ))
-     { Json_add_bool ( plugin, "compil_status", FALSE ); return; }
+    Dls_Apply_params ( domain, plugin );                                                   /* Apply plugin parameters, if any */
 
-    if (Json_has_member ( plugin, "compil_status" ) && Json_get_bool ( plugin, "compil_status" ) &&
-        Json_has_member ( plugin, "error_count" ) && Json_get_int ( plugin, "error_count" ) == 0 )
-     { Dls_commit_plugin ( domain, plugin );
-       Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK, sending Compil Order to Master Agent", tech_id );
-       Dls_Send_Reload_to_master ( domain, tech_id );
-       if (Json_has_member ( plugin, "need_remap" ) && Json_get_bool ( plugin, "need_remap" ))
-        { MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" ); }
-     } else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Parsing Failed.", tech_id );
+    gboolean parsing = Dls_traduire_plugin ( domain, plugin );  /* Met a jour le node avec le resultat de la traduction */
+    if (!parsing)
+       { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Parsing failed", tech_id );
+         Json_add_string ( plugin, "errorlog", "Internal Parsing failed" );
+         Json_add_int    ( plugin, "error_count", 1 );
+         return;
+       }
+    else Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK (in %06.1fs)",
+                tech_id, Json_get_int ( plugin, "compil_time" )/10.0 );
+
+    if (!dry_run)
+     { if (!Dls_save_plugin ( domain, token, plugin ))                                    /* Save SourceCode, ErrorLog, CodeC */
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save plugin", tech_id ); }
+       else { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Plugin saved successfully", tech_id ); }
+     }
+    else { Info ( __func__, "dls", domain->uuid, LOG_INFO, "'%s': Dry run, saving skipped", tech_id ); }
+
+    if (!dry_run)                                                                                          /* Saving MetaData */
+     { DB_Cache_invalidate ( domain );                          /* La compilation réécrit mnemos, dictionnaire et syns_motifs */
+       if (Dls_save_metadata ( domain, token, plugin ) == FALSE)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save metadata", tech_id ); }
+       if (Json_get_int ( plugin, "error_count" ) == 0 )
+        { Dls_commit_plugin ( domain, plugin );
+          Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK, sending Compil Order to Master Agent", tech_id );
+          Dls_Send_Reload_to_master ( domain, tech_id );
+          if (Json_has_member ( plugin, "need_remap" ) && Json_get_bool ( plugin, "need_remap" ))
+           { MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" ); }
+        }
+     }
   }
 /******************************************************************************************************************************/
-/* Dls_compil_pool_push: Ajoute une compilation au pool DLS partagé                                                          */
-/* Entrée: domaine, token optionnel et plugin                                                                                */
-/* Sortie: TRUE si la compilation est en file                                                                                */
+/* Dls_compil_pool_push: Ajoute une compilation au pool DLS partagé                                                           */
+/* Entrée: domaine, token optionnel et plugin                                                                                 */
+/* Sortie: TRUE si la compilation est en file                                                                                 */
 /******************************************************************************************************************************/
  static gboolean Dls_compil_pool_push ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin )
   { if (!domain || !plugin || !Json_has_member ( plugin, "tech_id" ))
@@ -388,7 +437,7 @@ end:
 
     gboolean retour = DB_Read ( domain, RootNode, "dls",
                                 "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, "
-                                "d.compil_status, d.compil_date, d.compil_time, d.compil_user, d.warning_count, d.error_count, "
+                                "d.compil_date, d.compil_time, d.compil_user, d.warning_count, d.error_count, "
                                 "d.nbr_compil, d.nbr_ligne, ps.page as ppage, s.page as page "
                                 "FROM dls AS d "
                                 "INNER JOIN syns as s  ON d.syn_id = s.syn_id "
@@ -420,7 +469,7 @@ end:
     if (!tech_id) { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode ); return; }
 
     gboolean retour = DB_Read ( domain, RootNode, NULL,
-                                "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, d.compil_status, "
+                                "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, "
                                 "d.error_count, d.warning_count, d.compil_time, "
                                 "d.nbr_compil, d.nbr_ligne, d.compil_date, ps.page as ppage, s.page as page, "
                                 "d.sourcecode, d.errorlog "
@@ -869,32 +918,23 @@ end:
 /************************************************** S'agit-il d'un package ? **************************************************/
     JsonNode *RootNode = Http_json_node_create( msg );                                               /* RootNode for response */
     if (!RootNode) goto end;
-    gboolean compil_status = Json_get_bool ( PluginNode, "compil_status" );
-    gint     compil_time   = Json_get_int  ( PluginNode, "compil_time" );
 
-    Json_add_string ( RootNode, "tech_id", tech_id );
-    Json_add_bool   ( RootNode, "compil_status", compil_status );
-    Json_add_int    ( RootNode, "compil_time",   compil_time );
+    Json_add_string ( RootNode, "tech_id",       tech_id );
+    Json_add_int    ( RootNode, "compil_time",   Json_get_int    ( PluginNode, "compil_time" ) );
     Json_add_string ( RootNode, "errorlog",      Json_get_string ( PluginNode, "errorlog" ) );
     Json_add_int    ( RootNode, "error_count",   Json_get_int    ( PluginNode, "error_count" ) );
     Json_add_int    ( RootNode, "warning_count", Json_get_int    ( PluginNode, "warning_count" ) );
     if (dry_run) Json_add_bool ( RootNode, "dry_run", TRUE );
 
-    if (!compil_status)
-     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Compil Failed", RootNode ); goto end; }
+    Audit_log ( domain, token, "DLS", "Plugin '%s' parsing ok (dry_run=%d, error_count=%d, warning_count=%d)",
+                tech_id, dry_run, Json_get_int ( PluginNode, "error_count" ), Json_get_int ( PluginNode, "warning_count" ) );
 
     if (Json_get_int ( PluginNode, "error_count" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Error found", RootNode ); goto end; }
-
-    if (dry_run)
-     { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Dry run parsing OK (in %06.1fs)", tech_id, compil_time/10.0 ); }
+     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Error found", RootNode ); }
+    else if (Json_get_int ( PluginNode, "warning_count" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_OK, "Warning found", RootNode ); }
     else
-     { Info ( __func__, "dls", domain->uuid, LOG_NOTICE, "'%s': Parsing OK (in %06.1fs), sending Compil Order to Master Agent", tech_id, compil_time/10.0 );
-       Audit_log ( domain, token, "DLS", "Plugin '%s' compiled successfully", tech_id );
-     }
-    Http_Send_json_response ( msg, SOUP_STATUS_OK,
-                              ( Json_get_int ( PluginNode, "warning_count" ) ? "Warning found" : (dry_run ? "Dry run OK" : "Traduction OK") ),
-                              RootNode );
+     { Http_Send_json_response ( msg, SOUP_STATUS_OK, ( dry_run ? "Parsing OK (dry_run)" : "Parsing OK"), RootNode ); }
 end:
     Json_unref ( PluginNode );
   }

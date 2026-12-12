@@ -228,7 +228,7 @@ else
 fi
 
 PUBLIC_COMPILED=$(db_domain_query "SELECT COUNT(*) FROM dls WHERE tech_id IN ('${PUBLIC_IDS[0]}','${PUBLIC_IDS[1]}','${PUBLIC_IDS[2]}','${PUBLIC_IDS[3]}')
-                                   AND nbr_compil=2 AND compil_status=1 AND error_count=0 AND compil_user='User Test';")
+                                   AND nbr_compil=2 AND error_count=0 AND compil_user='User Test';")
 BAD_COMPILED=$(db_domain_query "SELECT COUNT(*) FROM dls WHERE tech_id='${BAD_ID}' AND nbr_compil=2 AND error_count>0;")
 PRIVATE_UNTOUCHED=$(db_domain_query "SELECT COUNT(*) FROM dls WHERE tech_id IN ('${PRIVATE_ID}','${SINGLE_ID}') AND nbr_compil=0;")
 SYS_AFTER=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='SYS';")
@@ -522,7 +522,7 @@ if ! wait_pool_idle; then
     _test_fail "Compilation after asynchronous bit rename" "Pool still active"
 else
     SOURCE_COMPIL_AFTER=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='${SOURCE_ID}';")
-    SOURCE_COMPIL_RESULT=$(db_domain_query "SELECT compil_status=1 AND error_count=0 AND compil_user='Admin Test'
+    SOURCE_COMPIL_RESULT=$(db_domain_query "SELECT error_count=0 AND compil_user='Admin Test'
                                             FROM dls WHERE tech_id='${SOURCE_ID}';")
     _test_start
     if [[ "${PATTERN_HTTP_CODE}" == "200" &&

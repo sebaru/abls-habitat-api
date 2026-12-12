@@ -82,7 +82,7 @@ log_info "Test: POST /dls/compil - dry run sans persistance"
 DRY_RUN_SOURCE=$'#define DRYRUN_DI <-> _DI (libelle="Dry run");\n#define DRYRUN_MSG <-> _MSG (libelle="$TEST_DLS:DRYRUN_DI");\n#param DRYRUN_PARAM (defaut=1);\n-DRYRUN_DI -> DRYRUN_MSG;\n'
 DRY_RUN_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DRY_RUN_SOURCE}" \
     '{tech_id:$tech_id,sourcecode:$sourcecode,dry_run:true}')
-DRY_RUN_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+DRY_RUN_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
     compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
@@ -101,7 +101,7 @@ if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .
 else
     _test_fail "Dry run valide retourne une erreur" "${RESPONSE}"
 fi
-DRY_RUN_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+DRY_RUN_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
     compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
@@ -134,7 +134,7 @@ if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .
 else
     _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"
 fi
-DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_status, compil_date, compil_time,
+DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
     compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),

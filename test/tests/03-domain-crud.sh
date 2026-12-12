@@ -148,7 +148,14 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "131" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    assert_master_db_field "domains" "db_version" "132" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    DLS_COMPIL_STATUS_COLUMNS=$(db_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${NEW_DOMAIN_UUID}' AND TABLE_NAME='dls' AND COLUMN_NAME='compil_status';" master)
+    _test_start
+    if [[ "${DLS_COMPIL_STATUS_COLUMNS}" == "0" ]]; then
+        _test_pass "POST /domain/add crée dls sans compil_status"
+    else
+        _test_fail "POST /domain/add conserve compil_status" "columns=${DLS_COMPIL_STATUS_COLUMNS}"
+    fi
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""

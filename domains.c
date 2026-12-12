@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 131
+ #define DOMAIN_DATABASE_VERSION 132
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -630,7 +630,6 @@
                "`enable` BOOLEAN NOT NULL DEFAULT '0',"
                "`compil_date` DATETIME NOT NULL DEFAULT NOW(),"
                "`compil_time` INT(11) NOT NULL DEFAULT '0',"
-               "`compil_status` BOOLEAN NOT NULL DEFAULT '0',"
                "`compil_user` VARCHAR(64) NOT NULL DEFAULT '',"
                "`error_count` INT(11) NOT NULL DEFAULT '0',"
                "`warning_count` INT(11) NOT NULL DEFAULT '0',"
@@ -644,8 +643,8 @@
                ") ENGINE=INNODB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
 
     DB_Write ( domain,
-               "INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`, `compil_date`, `compil_status` ) VALUES "
-               "(1, 1, 'Système', 'Système', 'SYS', FALSE, 0, FALSE);");
+               "INSERT IGNORE INTO `dls` (`dls_id`, `syn_id`, `name`, `shortname`, `tech_id`, `enable`, `compil_date` ) VALUES "
+               "(1, 1, 'Système', 'Système', 'SYS', FALSE, 0);");
 
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `dls_packages` ("
@@ -2387,6 +2386,9 @@
     if (db_version<131)                                  /* Mémoire du front montant des watchdogs, pour restauration */
      { if (!DB_Write ( domain, "ALTER TABLE `mnemos_WATCHDOG` ADD COLUMN IF NOT EXISTS `etat` BOOLEAN NOT NULL DEFAULT 0 "
                                "AFTER `restant`" )) return;
+     }
+    if (db_version<132)
+     { if (!DB_Write ( domain, "ALTER TABLE `dls` DROP COLUMN IF EXISTS `compil_status`" )) return;
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,
