@@ -11,7 +11,7 @@
 
  #define DLS_IA_MAX_SOURCE_SIZE 200000
  #define DLS_IA_MAX_MESSAGE_SIZE 8192
- #define DLS_IA_MAX_ERRORLOG_SIZE 16000
+ #define DLS_IA_MAX_ERROR_LOG_SIZE 16000
  #define DLS_IA_MAX_HISTORY 20
  #define IA_STREAM_PING_DELAY 10                                     /* Secondes de silence avant un commentaire SSE */
  #define IA_STREAM_MAX_CONTENT 262144
@@ -1085,9 +1085,9 @@ end:
                                          struct IA_CONTEXT *ctx )
   { gchar *tech_id    = Json_get_string ( request, "tech_id" );
     gchar *sourcecode = Json_get_string ( request, "sourcecode" );
-    gchar *errorlog   = Json_get_string ( request, "errorlog" );
+    gchar *error_log  = Json_get_string ( request, "error_log" );
     if (!String_is_valid_tech_id ( tech_id ) || !sourcecode || strlen(sourcecode) > DLS_IA_MAX_SOURCE_SIZE ||
-        (errorlog && strlen(errorlog) > DLS_IA_MAX_ERRORLOG_SIZE))
+        (error_log && strlen(error_log) > DLS_IA_MAX_ERROR_LOG_SIZE))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid IA assistant context", NULL ); return(FALSE); }
 
     JsonNode *module_node = Json_create();
@@ -1109,7 +1109,7 @@ end:
                              "Source actuel:\n```dls\n%s\n```\nErreurs de compilation récentes:\n%s",
                              ctx->tech_id, shortname ? shortname : "", name ? name : "", page ? page : "",
                              Json_get_int ( module_node, "enable" ) ? "activé" : "désactivé",
-                             sourcecode, errorlog && *errorlog ? errorlog : "aucune" );
+                             sourcecode, error_log && *error_log ? error_log : "aucune" );
     Json_unref ( module_node );
     IA_append_syn_pages ( domain, Json_get_int ( token, "access_level" ), ctx->context );
     gchar *actions = IA_prompt_actions ( IA_CTX_DLS_EDITOR,

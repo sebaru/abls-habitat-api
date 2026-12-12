@@ -75,15 +75,15 @@
         }
      }
 
-    if (Json_has_member ( PluginNode, "errorlog" ))
-     { gchar *errorlog = Normaliser_chaine ( Json_get_string ( PluginNode, "errorlog" ) );
-       if (!errorlog)
-        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize errorlog output", tech_id ); }
+    if (Json_has_member ( PluginNode, "error_log" ))
+     { gchar *error_log = Normaliser_chaine ( Json_get_string ( PluginNode, "error_log" ) );
+       if (!error_log)
+        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to normalize error_log output", tech_id ); }
        else
-        { gboolean saved = DB_Write ( domain, "UPDATE dls SET errorlog='%s' WHERE tech_id='%s'", errorlog, tech_id );
-          g_free(errorlog);
+        { gboolean saved = DB_Write ( domain, "UPDATE dls SET error_log='%s' WHERE tech_id='%s'", error_log, tech_id );
+          g_free(error_log);
           if (!saved)
-           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save errorlog: %s", tech_id, domain->mysql_last_error );
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Failed to save error_log: %s", tech_id, domain->mysql_last_error );
              retour = FALSE;
            }
         }
@@ -237,7 +237,7 @@ end:
 
     if (Dls_Apply_package ( domain, plugin ) == FALSE)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Error when applying package / sourcecode.", tech_id );
-      Json_add_string ( plugin, "errorlog", "Error when applying package." );
+      Json_add_string ( plugin, "error_log", "Error when applying package." );
       Json_add_int    ( plugin, "error_count", 1 );
       if (!dry_run)
         { if (Dls_save_metadata ( domain, token, plugin ) == FALSE)
@@ -251,7 +251,7 @@ end:
     gboolean parsing = Dls_traduire_plugin ( domain, plugin );  /* Met a jour le node avec le resultat de la traduction */
     if (!parsing)
        { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Parsing failed", tech_id );
-         Json_add_string ( plugin, "errorlog", "Internal Parsing failed" );
+         Json_add_string ( plugin, "error_log", "Internal Parsing failed" );
          Json_add_int    ( plugin, "error_count", 1 );
          return;
        }
@@ -472,7 +472,7 @@ end:
                                 "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, "
                                 "d.error_count, d.warning_count, d.compil_time, "
                                 "d.nbr_compil, d.nbr_ligne, d.compil_date, ps.page as ppage, s.page as page, "
-                                "d.sourcecode, d.errorlog "
+                                "d.sourcecode, d.error_log "
                                 "FROM dls AS d "
                                 "INNER JOIN syns as s  ON d.syn_id = s.syn_id "
                                 "INNER JOIN syns as ps ON s.parent_id = ps.syn_id "
@@ -921,7 +921,7 @@ end:
 
     Json_add_string ( RootNode, "tech_id",       tech_id );
     Json_add_int    ( RootNode, "compil_time",   Json_get_int    ( PluginNode, "compil_time" ) );
-    Json_add_string ( RootNode, "errorlog",      Json_get_string ( PluginNode, "errorlog" ) );
+    Json_add_string ( RootNode, "error_log",     Json_get_string ( PluginNode, "error_log" ) );
     Json_add_int    ( RootNode, "error_count",   Json_get_int    ( PluginNode, "error_count" ) );
     Json_add_int    ( RootNode, "warning_count", Json_get_int    ( PluginNode, "warning_count" ) );
     if (dry_run) Json_add_bool ( RootNode, "dry_run", TRUE );

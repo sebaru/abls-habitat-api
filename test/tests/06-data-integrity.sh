@@ -17,7 +17,7 @@ log_suite "Suite 06 - Intégrité des données"
 
 ADMIN_TOKEN=$(make_admin_token)
 
-assert_master_db_field "domains" "db_version" "132" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+assert_master_db_field "domains" "db_version" "133" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
 assert_master_db_field "domains" "ia_provider" "mistral" "IA provider defaults to Mistral" "domain_uuid='${TEST_DOMAIN_UUID}'"
 assert_db_count "agent_log_facilities" "0" "Previous debug facility selections cleared by migration"
 assert_db_field "log_facilities" "log_facility_id" "10001" "Existing facility identifier preserved" "log_facility='http'"
@@ -28,6 +28,33 @@ if [[ "${DLS_COMPIL_STATUS_COLUMNS}" == "0" ]]; then
     _test_pass "Migration removed dls.compil_status"
 else
     _test_fail "Migration did not remove dls.compil_status" "columns=${DLS_COMPIL_STATUS_COLUMNS}"
+fi
+
+DLS_ERROR_LOG_COLUMNS=$(db_domain_query "SELECT GROUP_CONCAT(COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dls' AND COLUMN_NAME IN ('errorlog', 'error_log');")
+_test_start
+if [[ "${DLS_ERROR_LOG_COLUMNS}" == "error_log" ]]; then
+    _test_pass "Migration renamed dls compilation log"
+else
+    _test_fail "Migration did not rename dls compilation log" "columns=${DLS_ERROR_LOG_COLUMNS}"
+fi
+assert_db_field "dls" "error_log" "Legacy compilation error" "Migration preserves compilation log contents" "tech_id='TEST_DLS'"
+RESPONSE=$(api_call GET "/dls/source?tech_id=TEST_DLS" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+assert_http_status 200 "GET /dls/source after log migration"
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_log == "Legacy compilation error" and (has("errorlog") | not)' >/dev/null 2>&1; then
+    _test_pass "GET /dls/source returns error_log only"
+else
+    _test_fail "GET /dls/source returns an incorrect compilation log" "${RESPONSE}"
+fi
+
+RESPONSE=$(api_call POST "/dls/compil" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"tech_id":"TEST_DLS","sourcecode":"@","dry_run":true}')
+assert_http_status 200 "POST /dls/compil returns syntax errors"
+_test_start
+if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count > 0 and (.error_log | contains("Ligne")) and (has("errorlog") | not)' >/dev/null 2>&1; then
+    _test_pass "POST /dls/compil returns diagnostics as error_log only"
+else
+    _test_fail "POST /dls/compil returns incorrect diagnostics" "${RESPONSE}"
 fi
 
 REGISTER_VOICE_COLUMNS=$(db_domain_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mnemos_REGISTRE' AND COLUMN_NAME IN ('map_question_vocale', 'map_reponse_vocale');")

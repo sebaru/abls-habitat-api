@@ -667,7 +667,7 @@ CREATE TABLE IF NOT EXISTS `dls` (
   `nbr_compil`    INT(11)      NOT NULL DEFAULT '0',
   `sourcecode`    MEDIUMTEXT   COLLATE utf8_unicode_ci NOT NULL DEFAULT '/* Default ! */',
   `codec`         MEDIUMTEXT   COLLATE utf8_unicode_ci NOT NULL DEFAULT '/* Default ! */',
-  `errorlog`      TEXT         COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error',
+  `error_log`     TEXT         COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error',
   `nbr_ligne`     INT(11)      NOT NULL DEFAULT '0',
   `debug`         BOOLEAN      NOT NULL DEFAULT '0',
   CONSTRAINT `fk_dls_syn_id` FOREIGN KEY (`syn_id`) REFERENCES `syns` (`syn_id`) ON DELETE CASCADE ON UPDATE CASCADE
@@ -1261,4 +1261,7 @@ SELECT 1, c.camera_id FROM `cameras` c WHERE c.name = 'Camera-Test-01' LIMIT 1;
 -- =============================================================================
 -- Colonne historique pour verifier sa suppression lors de la migration vers la v132.
 ALTER TABLE `dls` ADD COLUMN `compil_status` BOOLEAN NOT NULL DEFAULT '0';
+-- Ancien nom et contenu pour verifier le renommage sans perte lors de la migration vers la v133.
+ALTER TABLE `dls` CHANGE COLUMN `error_log` `errorlog` TEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error';
+UPDATE `dls` SET `errorlog`='Legacy compilation error' WHERE tech_id='TEST_DLS';
 USE master;

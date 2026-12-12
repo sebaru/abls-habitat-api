@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 132
+ #define DOMAIN_DATABASE_VERSION 133
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -636,7 +636,7 @@
                "`nbr_compil` INT(11) NOT NULL DEFAULT '0',"
                "`sourcecode` MEDIUMTEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT '/* Default ! */',"
                "`codec` MEDIUMTEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT '/* Default ! */',"
-               "`errorlog` TEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error',"
+               "`error_log` TEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error',"
                "`nbr_ligne` INT(11) NOT NULL DEFAULT '0',"
                "`debug` BOOLEAN NOT NULL DEFAULT '0',"
                "CONSTRAINT `fk_dls_syn_id` FOREIGN KEY (`syn_id`) REFERENCES `syns` (`syn_id`) ON DELETE CASCADE ON UPDATE CASCADE"
@@ -2389,6 +2389,10 @@
      }
     if (db_version<132)
      { if (!DB_Write ( domain, "ALTER TABLE `dls` DROP COLUMN IF EXISTS `compil_status`" )) return;
+     }
+    if (db_version<133)
+     { if (!DB_Write ( domain, "ALTER TABLE `dls` CHANGE COLUMN IF EXISTS `errorlog` `error_log` "
+                               "TEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error'" )) return;
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,

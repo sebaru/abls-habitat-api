@@ -83,7 +83,7 @@ DRY_RUN_SOURCE=$'#define DRYRUN_DI <-> _DI (libelle="Dry run");\n#define DRYRUN_
 DRY_RUN_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DRY_RUN_SOURCE}" \
     '{tech_id:$tech_id,sourcecode:$sourcecode,dry_run:true}')
 DRY_RUN_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
-    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(error_log),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
     (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
@@ -102,7 +102,7 @@ else
     _test_fail "Dry run valide retourne une erreur" "${RESPONSE}"
 fi
 DRY_RUN_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
-    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(error_log),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
     (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
@@ -135,7 +135,7 @@ else
     _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"
 fi
 DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
-    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(errorlog),
+    compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(error_log),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
     (SELECT COUNT(*) FROM msgs WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_MSG'),
     (SELECT COUNT(*) FROM dls_params WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_PARAM'),
@@ -600,7 +600,7 @@ RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${D
 assert_http_status 200 "POST /dls/compil Watchdog → HTTP 200"
 DLS_WATCHDOG_ERROR_COUNT=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
 DLS_WATCHDOG_CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
-DLS_WATCHDOG_ERRORLOG=$(db_domain_query "SELECT errorlog FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
+DLS_WATCHDOG_ERROR_LOG=$(db_domain_query "SELECT error_log FROM dls WHERE tech_id='TEST_DLS' LIMIT 1;")
 DLS_WATCHDOG_TRUE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( plugin, _TEST_DLS_WD_TEST, TRUE, 600 )' | wc -l || true)
 DLS_WATCHDOG_FALSE_CALLS=$(printf '%s' "${DLS_WATCHDOG_CODEC}" | grep -oF 'Dls_data_WATCHDOG_set ( plugin, _TEST_DLS_WD_TEST, FALSE, 0 )' | wc -l || true)
 _test_start
@@ -611,7 +611,7 @@ if [[ "${DLS_WATCHDOG_ERROR_COUNT}" == "0" &&
     _test_pass "Watchdog génère les appels TRUE/FALSE sans prev_state, y compris différé et switch racine"
 else
     _test_fail "Génération du front montant Watchdog" \
-        "error_count=${DLS_WATCHDOG_ERROR_COUNT}, TRUE=${DLS_WATCHDOG_TRUE_CALLS}, FALSE=${DLS_WATCHDOG_FALSE_CALLS}, errorlog=${DLS_WATCHDOG_ERRORLOG}, codec=${DLS_WATCHDOG_CODEC}"
+        "error_count=${DLS_WATCHDOG_ERROR_COUNT}, TRUE=${DLS_WATCHDOG_TRUE_CALLS}, FALSE=${DLS_WATCHDOG_FALSE_CALLS}, error_log=${DLS_WATCHDOG_ERROR_LOG}, codec=${DLS_WATCHDOG_CODEC}"
 fi
 db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${DLS_WATCHDOG_ORIGINAL_SOURCE_B64}') WHERE tech_id='TEST_DLS';" >/dev/null
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
@@ -642,7 +642,7 @@ DLS_STRING_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DLS_ESC
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DLS_STRING_PAYLOAD}")
 assert_http_status 200 "Guillemets échappés → erreur contrôlée sur le token de la ligne suivante"
 _test_start
-if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.errorlog | contains("Ligne 2:"))' >/dev/null 2>&1; then
+if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("Ligne 2:"))' >/dev/null 2>&1; then
     _test_pass "Chaîne DLS conserve les guillemets échappés jusqu'à sa fermeture"
 else
     _test_fail "Chaîne DLS n'a pas conservé les guillemets échappés" "${RESPONSE}"

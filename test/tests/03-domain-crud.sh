@@ -148,14 +148,7 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "132" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
-    DLS_COMPIL_STATUS_COLUMNS=$(db_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='${NEW_DOMAIN_UUID}' AND TABLE_NAME='dls' AND COLUMN_NAME='compil_status';" master)
-    _test_start
-    if [[ "${DLS_COMPIL_STATUS_COLUMNS}" == "0" ]]; then
-        _test_pass "POST /domain/add crée dls sans compil_status"
-    else
-        _test_fail "POST /domain/add conserve compil_status" "columns=${DLS_COMPIL_STATUS_COLUMNS}"
-    fi
+    assert_master_db_field "domains" "db_version" "133" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""
@@ -201,6 +194,21 @@ if [[ -n "${NEW_DOMAIN_UUID}" ]]; then
             "${NEW_DOMAIN_UUID}" \
             -e "${sql}" 2>/dev/null
     }
+
+    DLS_COMPIL_STATUS_COLUMNS=$(domain_db_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dls' AND COLUMN_NAME='compil_status';")
+    _test_start
+    if [[ "${DLS_COMPIL_STATUS_COLUMNS}" == "0" ]]; then
+        _test_pass "POST /domain/add crée dls sans compil_status"
+    else
+        _test_fail "POST /domain/add conserve compil_status" "columns=${DLS_COMPIL_STATUS_COLUMNS}"
+    fi
+    DLS_ERROR_LOG_COLUMNS=$(domain_db_query "SELECT GROUP_CONCAT(COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dls' AND COLUMN_NAME IN ('errorlog', 'error_log');")
+    _test_start
+    if [[ "${DLS_ERROR_LOG_COLUMNS}" == "error_log" ]]; then
+        _test_pass "POST /domain/add crée dls avec error_log uniquement"
+    else
+        _test_fail "POST /domain/add utilise un mauvais nom de journal" "columns=${DLS_ERROR_LOG_COLUMNS}"
+    fi
 
     REQUIRED_DOMAIN_TABLES=(
         agents agent_server agent_dls agent_teleinfoedf agent_ups agent_meteo agent_modbus
