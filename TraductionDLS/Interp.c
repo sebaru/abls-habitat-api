@@ -637,12 +637,12 @@ end:
  static struct DLS_TRAD *New_scanner ( struct DOMAIN *domain, JsonNode *PluginNode )
   { gchar *tech_id = Json_get_string ( PluginNode, "tech_id" );
 
-    Json_add_bool ( PluginNode, "compil_status", FALSE );
     Json_add_int  ( PluginNode, "compil_time", 0 );
     struct DLS_TRAD *scanner = g_try_malloc0 ( sizeof ( struct DLS_TRAD ) );
     if (!scanner)
      { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': DLS_TRAD memory error", tech_id );
-       Json_add_string ( PluginNode, "errorlog", "Memory Scanner Error" );
+       Json_add_string ( PluginNode, "error_log", "Memory Scanner Error" );
+       Json_add_int  ( PluginNode, "error_count", 1 );
        return(NULL);
      }
     scanner->PluginNode   = PluginNode;
@@ -654,7 +654,8 @@ end:
     scanner->Buffer = g_try_malloc0( scanner->buffer_size+1 );                           /* Initialisation du buffer resultat */
     if (!scanner->Buffer)
      { Info ( __func__, "dls", domain->uuid, LOG_ALERT, "'%s': Not enought memory for buffer", tech_id );
-       Json_add_string ( PluginNode, "errorlog", "Memory error for buffer" );
+       Json_add_string ( PluginNode, "error_log", "Memory error for buffer" );
+       Json_add_int  ( PluginNode, "error_count", 1 );
        End_scanner ( domain, scanner );
        return(NULL);
      }
@@ -713,7 +714,7 @@ end:
     gint compil_top       = Global.Top;
     gboolean dry_run      = Json_get_bool ( PluginNode, "dry_run" );
     gchar *plugin_tech_id = Json_get_string ( PluginNode, "tech_id" );
-    Json_add_string ( PluginNode, "errorlog", "No error" );
+    Json_add_string ( PluginNode, "error_log", "No error" );
     Json_add_int  ( PluginNode, "error_count",   0 );
     Json_add_int  ( PluginNode, "warning_count", 0 );
 
@@ -742,7 +743,7 @@ end:
     struct DLS_TRAD *Dls_scanner = New_scanner ( domain, PluginNode );
     if (!Dls_scanner)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': Unable to create scanner", plugin_tech_id );
-       Json_add_string ( PluginNode, "errorlog", "Unable to create scanner" );
+       Json_add_string ( PluginNode, "error_log", "Unable to create scanner" );
        Json_add_int ( PluginNode, "error_count", 1 );
        return(FALSE);
      }
@@ -755,7 +756,7 @@ end:
     FILE *rc = fmemopen ( sourcecode, strlen(sourcecode), "r" );              /* Source isolé en mémoire, pas de fichier disque */
     if (!rc)
      { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%s': fmemopen source error (%s)", plugin_tech_id, strerror(errno) );
-       Json_add_string ( PluginNode, "errorlog", "Open source memory stream error" );
+       Json_add_string ( PluginNode, "error_log", "Open source memory stream error" );
        End_scanner ( domain, Dls_scanner );
        return(FALSE);
      }
@@ -848,7 +849,7 @@ end:
     Emettre( Dls_scanner->scan_instance, chaine );                                                    /* Ecriture du prologue */
     fclose(rc);
 
-    Json_add_string ( PluginNode, "errorlog",    Dls_scanner->Error );
+    Json_add_string ( PluginNode, "error_log",   Dls_scanner->Error );
     Json_add_int    ( PluginNode, "error_count", Dls_scanner->nbr_erreur );
 
     if (Dls_scanner->nbr_erreur)
@@ -1059,7 +1060,7 @@ end:
 /*-------------------------------------- Fin de traduction sans erreur + import mnemo ok -------------------------------------*/
     gint compil_time = Global.Top - compil_top;
     Json_add_int    ( PluginNode, "warning_count", Dls_scanner->nbr_erreur ); /* A ce niveau, ce sont des warning pas des err */
-    Json_add_string ( PluginNode, "errorlog",      Dls_scanner->Error );                               /* Recopie des warning */
+    Json_add_string ( PluginNode, "error_log",     Dls_scanner->Error );                               /* Recopie des warning */
     Json_add_int    ( PluginNode, "compil_time",   compil_time );
     Json_add_string ( PluginNode, "codec",         Dls_scanner->Buffer );                          /* Sauvegarde dans le Json */
     End_scanner ( domain, Dls_scanner );
