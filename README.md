@@ -58,7 +58,16 @@ behavior.
 ## Synoptic deletion
 
 `DELETE /syn/delete` takes `syn_id`. Direct child synoptics, DLS modules,
-dashboards and camera associations are moved to the deleted synoptic's parent. Child subtrees are preserved irrespective of access level.
+dashboards and camera associations are moved to the deleted synoptic's parent.
+Child subtrees are preserved irrespective of access level. The reassignment and
+deletion run in one transaction; camera associations already present on the
+parent are not duplicated. If the commit fails, its outcome may be unknown.
+
+For transactional database access, `DB_Transaction_Read` uses the same JSON
+object or named-array result format as `DB_Read`, without using the cache.
+`DB_Transaction_Read` and `DB_Transaction_Write` both use the slot reserved by
+`DB_Transaction_begin` until `DB_Transaction_end` releases it. Writes do not
+invalidate the domain cache automatically.
 
 ## IA assistant
 

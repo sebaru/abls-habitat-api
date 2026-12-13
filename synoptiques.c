@@ -476,53 +476,57 @@
     if (!SynNode)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
 
-    gboolean retour = DB_Read ( domain, SynNode, NULL,
-                                "SELECT syn_id, parent_id, page FROM syns WHERE syn_id=%d AND access_level<=%d",
-                                syn_id, user_access_level );
-    if (!retour)
-     { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode );
-       return;
-     }
+    gint slot = DB_Transaction_begin ( domain );
+    if (slot < 0)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Cannot start transaction", SynNode ); return; }
 
+    gboolean commit     = FALSE;
+    gint   parent_id    = 0;
+    guint  http_status  = SOUP_STATUS_INTERNAL_SERVER_ERROR;
+    gchar *http_message = "Database error";
+
+    if (!DB_Transaction_Read ( domain, slot, SynNode, NULL,
+                               "SELECT syn_id, parent_id, page FROM syns WHERE syn_id=%d AND access_level<=%d FOR UPDATE",
+                               syn_id, user_access_level )) goto end;
     if (!Json_has_member ( SynNode, "syn_id" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown", SynNode );
-       return;
+     { http_status = SOUP_STATUS_NOT_FOUND; http_message = "Syn unknown"; goto end; }
+
+    parent_id = Json_get_int ( SynNode, "parent_id" );
+    if (parent_id == syn_id) { http_message = "Invalid syn parent"; goto end; }
+
+    if (!DB_Transaction_Write ( domain, slot, "UPDATE syns SET parent_id=%d WHERE parent_id=%d", parent_id, syn_id ) ||
+        !DB_Transaction_Write ( domain, slot, "UPDATE dls SET syn_id=%d WHERE syn_id=%d", parent_id, syn_id ) ||
+        !DB_Transaction_Write ( domain, slot, "UPDATE tableau SET syn_id=%d WHERE syn_id=%d", parent_id, syn_id ) ||
+        !DB_Transaction_Write ( domain, slot, "INSERT INTO syn_cameras (syn_id, camera_id, date_create) "
+                               "SELECT %d, camera_id, date_create FROM syn_cameras WHERE syn_id=%d "
+                               "ON DUPLICATE KEY UPDATE camera_id=VALUES(camera_id)", parent_id, syn_id ) ||
+        !DB_Transaction_Write ( domain, slot, "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                syn_id, user_access_level )) goto end;
+
+    JsonNode *AffectedNode = Json_create ();
+    if (!AffectedNode) { http_message = "Memory Error"; goto end; }
+    gboolean read_ok = DB_Transaction_Read ( domain, slot, AffectedNode, NULL, "SELECT ROW_COUNT() AS affected_rows" );
+    gboolean deleted = read_ok && Json_has_member ( AffectedNode, "affected_rows" ) && Json_get_int ( AffectedNode, "affected_rows" ) == 1;
+    Json_unref ( AffectedNode );
+    if (!read_ok) goto end;
+    if (!deleted)
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Synoptique %d was not deleted", syn_id ); goto end; }
+
+    commit       = TRUE;
+    http_status  = SOUP_STATUS_OK;
+    http_message = "Synoptique deleted";
+
+end:
+    if (!DB_Transaction_end ( domain, slot, commit ))
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Synoptique %d transaction failed", syn_id );
+       http_status  = SOUP_STATUS_INTERNAL_SERVER_ERROR;
+       http_message = commit ? "Commit failed; transaction outcome may be unknown" : "Rollback failed";
+       DB_Cache_invalidate ( domain );
      }
-    gint parent_id = Json_get_int ( SynNode, "parent_id" );
-
-    retour = DB_Write ( domain, "UPDATE syns SET parent_id='%d' WHERE parent_id='%d'", parent_id, syn_id );
-    if (!retour)
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syns from parent_id = '%d' to '%d'", syn_id, parent_id ); }
-    else
-     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Syns reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-
-    retour = DB_Write ( domain, "UPDATE dls SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
-    if (!retour)
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching dls from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-    else
-     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Dls reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-
-    retour = DB_Write ( domain, "UPDATE tableau SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
-    if (!retour)
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching tableaux from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-    else
-     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Tableaux reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-
-    retour = DB_Write ( domain, "INSERT INTO syn_cameras (syn_id, camera_id, date_create) "
-                                "SELECT '%d', camera_id, date_create "
-                                "FROM syn_cameras WHERE syn_id = '%d' "
-                                "ON DUPLICATE KEY UPDATE camera_id = VALUES(camera_id)",
-                                parent_id, syn_id );
-    if (!retour)
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syn_cameras from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-    else
-     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Syn_cameras reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
-
-    retour = DB_Write ( domain, "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d", syn_id, user_access_level );
-    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
-    Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted", syn_id, Json_get_string(SynNode, "page")   );
-    DB_Cache_invalidate ( domain );
-    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", SynNode );
+    else if (commit) DB_Cache_invalidate ( domain );
+    if (http_status == SOUP_STATUS_OK)
+     { Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted", syn_id, Json_get_string(SynNode, "page") ); }
+    Http_Send_json_response ( msg, http_status, http_message, SynNode );
   }
 /******************************************************************************************************************************/
 /* SYNOPTIQUE_MOVE_request_post: Deplace un synoptique (haut/bas) dans le group                                               */

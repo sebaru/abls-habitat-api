@@ -285,6 +285,9 @@ if [[ -n "${SYN_DEL_ID}" ]]; then
         "{\"syn_id\":${SYN_DEL_ID}}")
 
     assert_http_status 200 "DELETE /syn/delete → HTTP 200"
+    assert_json_field "${RESPONSE}" "syn_id" "${SYN_DEL_ID}" "DELETE /syn/delete retourne l'identifiant"
+    assert_json_field "${RESPONSE}" "page" "TEST_SYN_DEL" "DELETE /syn/delete retourne la page"
+    assert_json_field "${RESPONSE}" "parent_id" "1" "DELETE /syn/delete retourne le parent"
 
     SYN_CNT_AFTER=$(db_domain_query "SELECT COUNT(*) FROM syns;")
     _test_start
