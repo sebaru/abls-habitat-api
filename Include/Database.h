@@ -42,7 +42,8 @@
  extern gchar *Normaliser_chaine( gchar *pre_comment );
  extern gboolean DB_Write( struct DOMAIN *domain, gchar *format, ... );
  extern gint DB_Transaction_begin ( struct DOMAIN *domain );
- extern gboolean DB_Transaction_query ( struct DOMAIN *domain, gint slot, const gchar *format, ... );
+ extern gboolean DB_Transaction_Read ( struct DOMAIN *domain, gint slot, JsonNode *RootNode, gchar *array_name, const gchar *format, ... );
+ extern gboolean DB_Transaction_Write ( struct DOMAIN *domain, gint slot, const gchar *format, ... );
  extern gboolean DB_Transaction_end ( struct DOMAIN *domain, gint slot, gboolean commit );
  extern gboolean DB_Arch_Write( struct DOMAIN *domain, gchar *format, ... );
  extern gboolean DB_Arch_Pool_init ( struct DOMAIN *domain );

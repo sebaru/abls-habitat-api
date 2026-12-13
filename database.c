@@ -136,11 +136,11 @@
     return(slot);
   }
 /******************************************************************************************************************************/
-/* DB_Transaction_query: Exécute une requête SQL dans une transaction ouverte                                                  */
-/* Entrées: le domaine, le slot réservé, le format SQL et ses paramètres                                                        */
-/* Sortie: TRUE si la requête a réussi, FALSE sinon                                                                             */
+/* DB_Transaction_Write: Exécute une écriture SQL dans une transaction ouverte                                                */
+/* Entrées: le domaine, le slot réservé, le format SQL et ses paramètres                                                      */
+/* Sortie: TRUE si la requête a réussi, FALSE sinon                                                                           */
 /******************************************************************************************************************************/
- gboolean DB_Transaction_query ( struct DOMAIN *domain, gint slot, const gchar *format, ... )
+ gboolean DB_Transaction_Write ( struct DOMAIN *domain, gint slot, const gchar *format, ... )
   { va_list ap;
     va_start ( ap, format );
     gchar *query = g_strdup_vprintf ( format, ap );
@@ -161,9 +161,9 @@
 /******************************************************************************************************************************/
  gboolean DB_Transaction_end ( struct DOMAIN *domain, gint slot, gboolean commit )
   { MYSQL *mysql = domain->db_slot[slot].db_mysql;
-    gboolean ok = DB_Transaction_query ( domain, slot, commit ? "COMMIT" : "ROLLBACK" );
+    gboolean ok = DB_Transaction_Write ( domain, slot, commit ? "COMMIT" : "ROLLBACK" );
     gboolean usable = ok;
-    if (!ok && commit) usable = DB_Transaction_query ( domain, slot, "ROLLBACK" );
+    if (!ok && commit) usable = DB_Transaction_Write ( domain, slot, "ROLLBACK" );
     my_bool reconnect = TRUE;
     if (usable && mysql_options ( mysql, MYSQL_OPT_RECONNECT, &reconnect ))
      { Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot restore database reconnect option" );
@@ -859,6 +859,83 @@
      { Json_add_string( node, field->name, chaine ); }
   }
 /******************************************************************************************************************************/
+/* DB_SQL_Result_to_Json: Convertit un résultat SQL en objet JSON ou en tableau nommé                                          */
+/* Entrées: le résultat SQL, le JSON récepteur, le nom du tableau ou NULL, le JSON de cache ou NULL                           */
+/* Sortie: les JSON récepteurs sont mis à jour avec les champs ou le tableau et son compteur nbr_<nom>                       */
+/******************************************************************************************************************************/
+ static void DB_SQL_Result_to_Json ( MYSQL_RES *result, JsonNode *RootNode, gchar *array_name, JsonNode *WriteCacheNode )
+  { MYSQL_ROW row;
+    if (array_name)
+     { gchar nbr_array_name[80];
+       g_snprintf ( nbr_array_name, sizeof(nbr_array_name), "nbr_%s", array_name );
+       Json_add_int ( RootNode, nbr_array_name, mysql_num_rows ( result ) );
+       JsonArray *array = Json_add_array ( RootNode, array_name );
+       while ((row = mysql_fetch_row ( result )))
+        { JsonNode *element = Json_create ();
+          for (guint cpt = 0; cpt < mysql_num_fields ( result ); cpt++)
+           { MYSQL_FIELD *field = mysql_fetch_field_direct ( result, cpt );
+             SQL_Field_to_Json ( element, field, row[cpt] );
+           }
+          Json_array_add_element ( array, element );
+        }
+       if (WriteCacheNode)
+        { Json_copy_member_into ( RootNode, array_name, WriteCacheNode );
+          Json_copy_member_into ( RootNode, nbr_array_name, WriteCacheNode );
+        }
+     }
+    else
+     { while ((row = mysql_fetch_row ( result )))
+        { for (guint cpt = 0; cpt < mysql_num_fields ( result ); cpt++)
+           { MYSQL_FIELD *field = mysql_fetch_field_direct ( result, cpt );
+             SQL_Field_to_Json ( RootNode, field, row[cpt] );
+             if (WriteCacheNode) Json_copy_member_into ( RootNode, field->name, WriteCacheNode );
+           }
+        }
+     }
+  }
+/******************************************************************************************************************************/
+/* DB_Transaction_Read: Lit sur le slot réservé, sans cache ; résultat JSON identique à DB_Read                              */
+/* Entrées: le domaine, le slot réservé, le JSON récepteur, le nom du tableau ou NULL, la requête SQL et ses paramètres       */
+/* Sortie: TRUE si la lecture a réussi, FALSE sinon ; le JSON récepteur contient les résultats                               */
+/******************************************************************************************************************************/
+ gboolean DB_Transaction_Read ( struct DOMAIN *domain, gint slot, JsonNode *RootNode, gchar *array_name, const gchar *format, ... )
+  { va_list ap;
+    va_start ( ap, format );
+    gchar *query = g_strdup_vprintf ( format, ap );
+    va_end ( ap );
+    MYSQL *mysql = domain->db_slot[slot].db_mysql;
+    if (mysql_query ( mysql, query ))
+     { g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", mysql_error(mysql) );
+       Info ( __func__, "database", domain->uuid, LOG_ERR, "Transaction failed: %s for '%s'", domain->mysql_last_error, query );
+       if (array_name)
+        { gchar nbr_array_name[80];
+          g_snprintf ( nbr_array_name, sizeof(nbr_array_name), "nbr_%s", array_name );
+          Json_add_int ( RootNode, nbr_array_name, 0 );
+          Json_add_array ( RootNode, array_name );
+        }
+       g_free ( query );
+       return(FALSE);
+     }
+    MYSQL_RES *result = mysql_store_result ( mysql );
+    if (!result)
+     { g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", mysql_error(mysql) );
+       Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot read transaction result: %s for '%s'",
+              domain->mysql_last_error, query );
+       g_free ( query );
+       return(FALSE);
+     }
+    DB_SQL_Result_to_Json ( result, RootNode, array_name, NULL );
+    gboolean ok = (mysql_errno ( mysql ) == 0);
+    if (!ok)
+     { g_snprintf ( domain->mysql_last_error, sizeof(domain->mysql_last_error), "%s", mysql_error(mysql) );
+       Info ( __func__, "database", domain->uuid, LOG_ERR, "Cannot fetch transaction result: %s for '%s'",
+              domain->mysql_last_error, query );
+     }
+    mysql_free_result ( result );
+    g_free ( query );
+    return(ok);
+  }
+/******************************************************************************************************************************/
 /* DB_Read_query: Envoie une requete en parametre au serveur de base de données                                               */
 /* Entrée: le domain, le serveur de base de donnée, le json result, l'array, la requete formatée                              */
 /* Warning: le cache est invalidé globalement par domaine via DB_Cache_invalidate, sinon par rétention                        */
@@ -941,33 +1018,7 @@
     if (use_cache) WriteCacheNode = Json_create();
 
 /*---------------------------------------- Recopie dans les buffers de sortie ------------------------------------------------*/
-    MYSQL_ROW row;
-    if (array_name)
-     { Json_add_int ( RootNode, nbr_array_name, mysql_num_rows ( result ));
-       JsonArray *array = Json_add_array( RootNode, array_name );
-       while ( (row = mysql_fetch_row(result)) != NULL )
-        { JsonNode *element = Json_create();
-          for (gint cpt=0; cpt<mysql_num_fields(result); cpt++)
-           { MYSQL_FIELD *field = mysql_fetch_field_direct(result, cpt);
-             SQL_Field_to_Json ( element, field, row[cpt] );
-           }
-          Json_array_add_element ( array, element );
-        }
-       if (WriteCacheNode)/*------------------------------------------ Complétion du RootCache Node ------------------------*/
-        { Json_copy_member_into ( RootNode, array_name, WriteCacheNode );
-          Json_copy_member_into ( RootNode, nbr_array_name, WriteCacheNode );
-        }
-     }
-    else
-     { while ( (row = mysql_fetch_row(result)) != NULL )
-        { for (gint cpt=0; cpt<mysql_num_fields(result); cpt++)
-           { MYSQL_FIELD *field = mysql_fetch_field_direct(result, cpt);
-             SQL_Field_to_Json ( RootNode, field, row[cpt] );
-             if (WriteCacheNode)/*--------------------------------------- Complétion du RootCache Node --------------------*/
-              { Json_copy_member_into ( RootNode, field->name, WriteCacheNode ); }
-           }
-        }
-     }
+    DB_SQL_Result_to_Json ( result, RootNode, array_name, WriteCacheNode );
     mysql_free_result( result );
 
     if (WriteCacheNode)
