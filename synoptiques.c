@@ -508,7 +508,11 @@
     else
      { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Tableaux reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
 
-    retour = DB_Write ( domain, "UPDATE syn_cameras SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
+    retour = DB_Write ( domain, "INSERT INTO syn_cameras (syn_id, camera_id, date_create) "
+                                "SELECT '%d', camera_id, date_create "
+                                "FROM syn_cameras WHERE syn_id = '%d' "
+                                "ON DUPLICATE KEY UPDATE camera_id = VALUES(camera_id)",
+                                parent_id, syn_id );
     if (!retour)
      { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syn_cameras from syn_id = '%d' to '%d'", syn_id, parent_id ); }
     else
