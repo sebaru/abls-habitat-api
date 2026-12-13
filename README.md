@@ -55,6 +55,11 @@ still reads the plugin configuration, parameters, and dictionary entries
 needed for validation. Omitting `dry_run` preserves the normal compilation
 behavior.
 
+## Synoptic deletion
+
+`DELETE /syn/delete` takes `syn_id`. Direct child synoptics, DLS modules,
+dashboards and camera associations are moved to the deleted synoptic's parent. Child subtrees are preserved irrespective of access level.
+
 ## IA assistant
 
 `POST /assistant/chat` (access level 6) is the single IA assistant endpoint. It

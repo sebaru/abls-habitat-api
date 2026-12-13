@@ -282,7 +282,7 @@ SYN_DEL_ID=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SYN_DEL' 
 if [[ -n "${SYN_DEL_ID}" ]]; then
     SYN_CNT_BEFORE=$(db_domain_query "SELECT COUNT(*) FROM syns;")
     RESPONSE=$(api_call DELETE /syn/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-        "{\"syn_id\":${SYN_DEL_ID},\"delete_sub\":false}")
+        "{\"syn_id\":${SYN_DEL_ID}}")
 
     assert_http_status 200 "DELETE /syn/delete → HTTP 200"
 
@@ -297,6 +297,74 @@ if [[ -n "${SYN_DEL_ID}" ]]; then
 else
     log_warn "Création du synoptique temporaire échouée, test delete ignoré"
 fi
+
+log_info "Test: DELETE /syn/delete - rattachement des dépendances"
+RESPONSE=$(api_call DELETE /syn/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"syn_id":1}')
+assert_http_status 403 "DELETE /syn/delete protège la racine"
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES
+    (1,'Restricted target','TEST_DEL_RESTRICTED',9);" >/dev/null
+DEL_RESTRICTED=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_DEL_RESTRICTED';")
+RESPONSE=$(api_call DELETE /syn/delete "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"syn_id\":${DEL_RESTRICTED}}")
+assert_http_status 404 "DELETE /syn/delete refuse une cible inaccessible"
+db_domain_query "DELETE FROM syns WHERE syn_id=${DEL_RESTRICTED};" >/dev/null
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level,place) VALUES
+    (1,'Delete parent','TEST_DEL_PARENT',0,100),
+    (1,'Existing sibling','TEST_DEL_SIBLING',0,101);" >/dev/null
+DEL_PARENT=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_DEL_PARENT';")
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level,place) VALUES
+    (${DEL_PARENT},'High child','TEST_DEL_HIGH',9,2),
+    (${DEL_PARENT},'First child','TEST_DEL_FIRST',0,1);
+    INSERT INTO dls (tech_id,syn_id,name,shortname) VALUES ('TEST_DEL_DLS',${DEL_PARENT},'Test','Test');
+    INSERT INTO tableau (titre,syn_id) VALUES ('TEST_DEL_TABLEAU',${DEL_PARENT});
+    INSERT INTO syn_cameras (syn_id,camera_id) SELECT ${DEL_PARENT},camera_id FROM cameras WHERE name IN ('Camera-Test-01','Camera-Test-02');
+    INSERT IGNORE INTO syn_cameras (syn_id,camera_id) SELECT 1,camera_id FROM cameras WHERE name='Camera-Test-01';" >/dev/null
+DEL_HIGH=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_DEL_HIGH';")
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${DEL_HIGH},'Grandchild','TEST_DEL_GRANDCHILD',0);" >/dev/null
+RESPONSE=$(api_call DELETE /syn/delete "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"syn_id\":${DEL_PARENT},\"delete_sub\":true}")
+assert_http_status 200 "DELETE /syn/delete ignore l'ancien mode cascade"
+DEL_STATE=$(db_domain_query "SELECT
+    (SELECT COUNT(*) FROM syns WHERE page IN ('TEST_DEL_HIGH','TEST_DEL_FIRST') AND parent_id=1) +
+    (SELECT COUNT(*) FROM syns WHERE page='TEST_DEL_GRANDCHILD' AND parent_id=${DEL_HIGH}) +
+    (SELECT COUNT(*) FROM dls WHERE tech_id='TEST_DEL_DLS' AND syn_id=1) +
+    (SELECT COUNT(*) FROM tableau WHERE titre='TEST_DEL_TABLEAU' AND syn_id=1) +
+    (SELECT COUNT(*) FROM syn_cameras sc JOIN cameras c USING(camera_id) WHERE sc.syn_id=1 AND c.name IN ('Camera-Test-01','Camera-Test-02'));")
+_test_start
+if [[ "${DEL_STATE}" == "7" ]]; then
+    _test_pass "DELETE /syn/delete conserve les fils, DLS, tableaux et caméras sans doublon"
+else
+    _test_fail "DELETE /syn/delete rattachement incorrect" "résultat=${DEL_STATE}"
+fi
+DEL_ORDER=$(db_domain_query "SELECT GROUP_CONCAT(page ORDER BY place, syn_id) FROM syns WHERE page IN ('TEST_DEL_SIBLING','TEST_DEL_FIRST','TEST_DEL_HIGH');")
+_test_start
+if [[ "${DEL_ORDER}" == "TEST_DEL_SIBLING,TEST_DEL_FIRST,TEST_DEL_HIGH" ]]; then
+    _test_pass "DELETE /syn/delete conserve l'ordre des fils après les frères existants"
+else
+    _test_fail "DELETE /syn/delete ordre incorrect" "ordre=${DEL_ORDER}"
+fi
+db_domain_query "DELETE FROM syns WHERE page IN ('TEST_DEL_HIGH','TEST_DEL_FIRST','TEST_DEL_SIBLING');
+    DELETE FROM dls WHERE tech_id='TEST_DEL_DLS'; DELETE FROM tableau WHERE titre='TEST_DEL_TABLEAU';
+    DELETE sc FROM syn_cameras sc JOIN cameras c USING(camera_id) WHERE sc.syn_id=1 AND c.name IN ('Camera-Test-01','Camera-Test-02');" >/dev/null
+
+log_info "Test: DELETE /syn/delete - annulation en cas d'erreur"
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (1,'Rollback','TEST_ROLLBACK_ROOT',0);" >/dev/null
+ROLLBACK_ROOT=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_ROLLBACK_ROOT';")
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${ROLLBACK_ROOT},'Child','TEST_ROLLBACK_CHILD',0);
+    INSERT INTO dls (tech_id,syn_id,name,shortname) VALUES ('TEST_ROLLBACK_DLS',${ROLLBACK_ROOT},'Test','Test');
+    CREATE TRIGGER test_syn_rollback BEFORE UPDATE ON dls FOR EACH ROW
+    SET NEW.syn_id = IF(NEW.tech_id='TEST_ROLLBACK_DLS', NULL, NEW.syn_id);" >/dev/null
+RESPONSE=$(api_call DELETE /syn/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"syn_id\":${ROLLBACK_ROOT}}")
+assert_http_status 500 "DELETE /syn/delete annule si le rattachement DLS échoue"
+ROLLBACK_STATE=$(db_domain_query "SELECT
+    (SELECT COUNT(*) FROM syns WHERE syn_id=${ROLLBACK_ROOT}) +
+    (SELECT COUNT(*) FROM syns WHERE page='TEST_ROLLBACK_CHILD' AND parent_id=${ROLLBACK_ROOT}) +
+    (SELECT COUNT(*) FROM dls WHERE tech_id='TEST_ROLLBACK_DLS' AND syn_id=${ROLLBACK_ROOT});")
+_test_start
+if [[ "${ROLLBACK_STATE}" == "3" ]]; then
+    _test_pass "DELETE /syn/delete annule le rattachement déjà effectué"
+else
+    _test_fail "DELETE /syn/delete rollback incomplet" "résultat=${ROLLBACK_STATE}"
+fi
+db_domain_query "DROP TRIGGER IF EXISTS test_syn_rollback; DELETE FROM syns WHERE syn_id=${ROLLBACK_ROOT};" >/dev/null
 
 print_suite_summary "Suite 08 - Synoptiques"
 [[ ${TESTS_FAILED} -eq 0 ]]

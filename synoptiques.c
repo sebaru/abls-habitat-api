@@ -479,47 +479,46 @@
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
 
     gboolean retour = DB_Read ( domain, SynNode, NULL,
-                                "SELECT parent_id, page FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                "SELECT syn_id, parent_id, page FROM syns WHERE syn_id=%d AND access_level<=%d",
                                 syn_id, user_access_level );
     if (!retour)
      { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode );
        return;
      }
 
-    if (!Json_has_member ( SynNode, "parent_id" ))
+    if (!Json_has_member ( SynNode, "syn_id" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown", SynNode );
        return;
      }
     gint parent_id = Json_get_int ( SynNode, "parent_id" );
 
-    if (delete_sub == TRUE)                                                                  /* suppression des sous-éléments */
-     { retour = DB_Write ( domain,
-                           "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d",
-                           syn_id, user_access_level );
-
-       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
-       Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted with delete_sub=TRUE",
-                   syn_id, Json_get_string(SynNode, "page") );
-       DB_Cache_invalidate ( domain );
-       Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", SynNode );
-       return;
-     }
-
     retour = DB_Write ( domain, "UPDATE syns SET parent_id='%d' WHERE parent_id='%d'", parent_id, syn_id );
     if (!retour)
      { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syns from parent_id = '%d' to '%d'", syn_id, parent_id ); }
+    else
+     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Syns reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
 
-     retour = DB_Write ( domain, "UPDATE dls SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
+    retour = DB_Write ( domain, "UPDATE dls SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
     if (!retour)
      { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching dls from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+    else
+     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Dls reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
 
     retour = DB_Write ( domain, "UPDATE tableau SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
     if (!retour)
      { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching tableaux from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+    else
+     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Tableaux reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+
+    retour = DB_Write ( domain, "UPDATE syn_cameras SET syn_id='%d' WHERE syn_id='%d'", parent_id, syn_id );
+    if (!retour)
+     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error while reattaching syn_cameras from syn_id = '%d' to '%d'", syn_id, parent_id ); }
+    else
+     { Info ( __func__, "synoptique", domain->uuid, LOG_INFO, "Syn_cameras reattached from syn_id = '%d' to '%d'", syn_id, parent_id ); }
 
     retour = DB_Write ( domain, "DELETE FROM syns WHERE syn_id=%d AND access_level<=%d", syn_id, user_access_level );
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, SynNode ); return; }
-    Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted with delete_sub=FALSE", syn_id, Json_get_string(SynNode, "page")   );
+    Audit_log ( domain, token, "SYNOPTIQUE", "Synoptique id=%d ('%s') deleted", syn_id, Json_get_string(SynNode, "page")   );
     DB_Cache_invalidate ( domain );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptique deleted", SynNode );
   }
