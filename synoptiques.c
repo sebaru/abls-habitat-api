@@ -465,11 +465,9 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))     return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "delete_sub" )) return;
 
     gint user_access_level = Json_get_int ( token, "access_level" );
     gint syn_id            = Json_get_int ( request, "syn_id" );
-    gboolean delete_sub    = Json_get_bool ( request, "delete_sub" );
 
     if (syn_id<10000)
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Synoptique cannot be deleted", NULL ); return; }

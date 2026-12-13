@@ -320,7 +320,7 @@ db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level,place) VA
     INSERT IGNORE INTO syn_cameras (syn_id,camera_id) SELECT 1,camera_id FROM cameras WHERE name='Camera-Test-01';" >/dev/null
 DEL_HIGH=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_DEL_HIGH';")
 db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${DEL_HIGH},'Grandchild','TEST_DEL_GRANDCHILD',0);" >/dev/null
-RESPONSE=$(api_call DELETE /syn/delete "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"syn_id\":${DEL_PARENT},\"delete_sub\":true}")
+RESPONSE=$(api_call DELETE /syn/delete "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"syn_id\":${DEL_PARENT}}")
 assert_http_status 200 "DELETE /syn/delete ignore l'ancien mode cascade"
 DEL_STATE=$(db_domain_query "SELECT
     (SELECT COUNT(*) FROM syns WHERE page IN ('TEST_DEL_HIGH','TEST_DEL_FIRST') AND parent_id=1) +
