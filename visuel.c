@@ -270,13 +270,6 @@
     if ( Json_has_member ( visuel_source, "disable"  ) )
      { Json_add_bool ( visuel_in_tree, "disable", Json_get_bool ( visuel_source, "disable" ) ); }
 
-    JsonNode *visuel_to_send = Json_create ();/* Préparation du */
-    if (!visuel_to_send)
-     { g_rw_lock_reader_unlock ( &domain->Visuels_sync );
-       Info ( __func__, "visuel", domain->uuid, LOG_ALERT, "Visuel '%s:%s': memory error.", tech_id, acronyme );
-       return;
-     }
-
     Info ( __func__, "visuel", domain->uuid, LOG_DEBUG,
            "Visuel '%s:%s' set to '%s' '%s' %f %s, decimal=%d, cligno=%d, noshow=%d, '%s', disable=%d badge='%s'",
            Json_get_string ( visuel_in_tree, "tech_id" ), Json_get_string ( visuel_in_tree, "acronyme" ),
