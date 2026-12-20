@@ -56,5 +56,6 @@
  extern gboolean DB_Arch_Connect ( struct DOMAIN *domain );
  extern gboolean DB_Arch_Read ( struct DOMAIN *domain, gint cache_retention, JsonNode *RootNode, gchar *array_name, gchar *format, ... );
  extern gboolean DB_Cleanup ( gpointer key, gpointer value, gpointer data );
+ extern void DB_Cleanup_stop ( struct DOMAIN *domain );
  #endif
 /*--------------------------------------------------------------------------------------------------------*/

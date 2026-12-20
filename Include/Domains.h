@@ -32,7 +32,9 @@
  struct DOMAIN                                                                                           /* Zone des domaines */
   { JsonNode *config;
     gchar *uuid;
-    pthread_t database_cleanup_TID;
+    GMutex database_cleanup_mutex;
+    GCond database_cleanup_cond;
+    gboolean database_cleanup_running;
     struct
      { MYSQL *db_mysql;
        GMutex db_mutex;                                                                   /* Bit de synchronisation processus */
