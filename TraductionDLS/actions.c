@@ -350,7 +350,13 @@
 /* Sortie: l'action générée, ou NULL                                                                                          */
 /******************************************************************************************************************************/
  struct ACTION *New_action_TRIGGER ( void *scan_instance, struct ALIAS *alias )
-  { struct ACTION *action = New_action();
+  { struct DLS_TRAD *scanner = DlsScanner_get_extra ( scan_instance );
+    gchar *plugin_tech_id = Json_get_string ( scanner->PluginNode, "tech_id" );
+    if (!strcasecmp ( alias->tech_id, plugin_tech_id ))
+     { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' cannot be activated by its owner", alias->tech_id, alias->acronyme );
+       return NULL;
+     }
+    struct ACTION *action = New_action();
     if (!action) return NULL;
     action->alors = g_strdup_printf ( "   Dls_data_TRIGGER_set_pulse ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
     return action;

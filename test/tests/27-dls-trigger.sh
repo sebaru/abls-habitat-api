@@ -6,27 +6,25 @@ log_suite "Suite 27 - DLS TRIGGER"
 ADMIN_TOKEN=$(make_admin_token)
 ORIGINAL_SOURCE=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10), '') FROM dls WHERE tech_id='TEST_DLS';")
 SOURCE='#define REQUEST <-> _TRIGGER(libelle="Demande");
-#define NEXT <-> _TRIGGER(libelle="Suivant");
-#define OR_OUT <-> _TRIGGER;
 #define INPUT <-> _DI;
 #define GATE <-> _DI;
 #define OUTPUT <-> _DI;
-- REQUEST -> NEXT, INPUT;
-- (REQUEST + GATE) -> OR_OUT, OUTPUT;
+#define SWITCH_OUT <-> _DO;
+- REQUEST -> INPUT;
+- (REQUEST + GATE) -> OUTPUT;
 switch
- | - REQUEST -> NEXT, INPUT;
- | - -> INPUT;
+ | - REQUEST -> SWITCH_OUT;
+ | - -> /SWITCH_OUT;
 '
 PAYLOAD=$(jq -cn --arg sourcecode "${SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
 assert_http_status 200 "Compilation TRIGGER"
 ERRORS=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TEST_DLS';")
 CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_DLS';")
-ROWS=$(db_domain_query "SELECT COUNT(*) FROM dictionnaire WHERE tech_id='TEST_DLS' AND classe='TRIGGER' AND acronyme IN ('REQUEST','NEXT','OR_OUT');")
+ROWS=$(db_domain_query "SELECT COUNT(*) FROM dictionnaire WHERE tech_id='TEST_DLS' AND classe='TRIGGER' AND acronyme='REQUEST';")
 _test_start
-if [[ "${ERRORS}" == "0" && "${ROWS}" == "3" &&
+if [[ "${ERRORS}" == "0" && "${ROWS}" == "1" &&
       "${CODEC}" == *"Dls_data_TRIGGER_lookup("* &&
-      "${CODEC}" == *"Dls_data_TRIGGER_set_pulse"* &&
       "${CODEC}" == *"Dls_data_TRIGGER_get ( _TEST_DLS_REQUEST )"* &&
       "${CODEC}" != *"trigger_enabled"* &&
       "${CODEC}" != *"trigger_baseline"* &&
@@ -36,6 +34,18 @@ if [[ "${ERRORS}" == "0" && "${ROWS}" == "3" &&
 else
     _test_fail "Compilation TRIGGER incorrecte" "errors=${ERRORS}, rows=${ROWS}, codec=${CODEC}"
 fi
+
+for TARGET in REQUEST TEST_DLS:REQUEST test_dls:REQUEST; do
+    OWNER_PAYLOAD=$(jq -cn --arg target "${TARGET}" \
+        '{tech_id:"TEST_DLS",sourcecode:("#define REQUEST <-> _TRIGGER;\n- _TRUE -> " + $target + ";"),dry_run:true}')
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${OWNER_PAYLOAD}")
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("cannot be activated by its owner"))' >/dev/null; then
+        _test_pass "L'action du propriétaire sur ${TARGET} est refusée"
+    else
+        _test_fail "L'action du propriétaire sur ${TARGET} n'a pas été refusée" "${RESPONSE}"
+    fi
+done
 
 NEGATED_PAYLOAD=$(jq -cn '{tech_id:"TEST_DLS",sourcecode:"#define REQUEST <-> _TRIGGER;\n- /REQUEST -> _NOP;",dry_run:true}')
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${NEGATED_PAYLOAD}")
