@@ -126,7 +126,7 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   | `agent_delete` | `agent_tech_id` | identity, class, server and dependency counts | `DELETE /agent/delete` |
   | `agent_create` | `agent_tech_id`, `classe`, optional `server_tech_id` | validated identifier, class and server | opens the existing creation form; no API call until the user submits it |
   | `syn_set` | `syn_id`, at least one of `libelle`, `new_page`, `parent_id` | current identity and requested changes | `POST /syn/set` |
-  | `syn_delete` | `syn_id` | identity, parent, dependency counts and fingerprint | `DELETE /syn/delete` |
+  | `syn_delete` | `syn_id` | identity and parent | `DELETE /syn/delete` |
 
 - A proposal that cannot be applied gives `action: null` plus `action_error`.
   This covers an action unknown or not allowed on the page, an invalid tech_id,
@@ -138,8 +138,9 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
 The model never executes anything. The console shows the source as a draft in the
 editor, and asks for confirmation before calling the regular endpoint, which
 checks permissions again.
-Synoptic deletion requires typing its page and displays the direct dependencies
-to be reattached. Reordering synoptics is not available through the assistant.
+Synoptic deletion requires typing its page and warns that directly attached
+items will be reattached to the current parent. Reordering synoptics is not
+available through the assistant.
 
 Agent commands are asynchronous: an HTTP success means the request was sent,
 not that the agent reached the desired state. Deletion requires typing the agent
