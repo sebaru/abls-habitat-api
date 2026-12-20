@@ -1146,8 +1146,8 @@ end:
 /* Entrée: le domaine                                                                                                         */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- static void DB_Cleanup_thread ( struct DOMAIN *domain )
-  { prctl(PR_SET_NAME, "W-CleanSQL", 0, 0, 0 );
+ static gpointer DB_Cleanup_thread ( gpointer data )
+  { struct DOMAIN *domain = data;
     Info ( __func__, "database", domain->uuid, LOG_NOTICE, "Starting DB_Cleanup_thread" );
     gint nbr_requetes_max = 100;
 
@@ -1158,12 +1158,16 @@ encore:
     Json_foreach_array_element ( RootNode, "requetes", DB_Cleanup_handle_one_by_array, domain );
     Json_unref ( RootNode );
 
-    if ( nbr_requetes == nbr_requetes_max ) goto encore;
-    domain->database_cleanup_TID = 0;
-    pthread_exit(0);
+    if (Global.Keep_running && nbr_requetes == nbr_requetes_max) goto encore;
+end:
+    g_mutex_lock ( &domain->database_cleanup_mutex );
+    domain->database_cleanup_running = FALSE;
+    g_cond_signal ( &domain->database_cleanup_cond );
+    g_mutex_unlock ( &domain->database_cleanup_mutex );
+    return(NULL);
   }
 /******************************************************************************************************************************/
-/* DB_Cleanup: Lance le menage (pthread) dans les databases du domaine en parametre issu du g_tree                            */
+/* DB_Cleanup: Lance le menage dans les databases du domaine en parametre issu du g_tree                                       */
 /* Entrée: le gtree                                                                                                           */
 /* Sortie: false si probleme                                                                                                  */
 /******************************************************************************************************************************/
@@ -1172,11 +1176,25 @@ encore:
 
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
-    if(domain->database_cleanup_TID == 0)
-     { if ( pthread_create( &domain->database_cleanup_TID, NULL, (void *)DB_Cleanup_thread, domain ) )
-       { Info ( __func__, "database", domain->uuid, LOG_ERR, "Error while pthreading DB_Cleanup: %s", strerror(errno) ); }
+    g_mutex_lock ( &domain->database_cleanup_mutex );
+    if (!domain->database_cleanup_running && g_atomic_int_get ( &Global.Keep_running ))
+     { domain->database_cleanup_running = TRUE;
+       if (!Run_thread_detached ( "W-CleanSQL", DB_Cleanup_thread, domain ))
+        { domain->database_cleanup_running = FALSE;
+          Info ( __func__, "database", domain->uuid, LOG_ERR, "Unable to start DB cleanup thread" );
+        }
      }
+    g_mutex_unlock ( &domain->database_cleanup_mutex );
 
     return(FALSE); /* False = on continue */
+  }
+/******************************************************************************************************************************/
+/* DB_Cleanup_stop: Attend la fin du nettoyage avant la destruction du domaine                                                */
+/******************************************************************************************************************************/
+ void DB_Cleanup_stop ( struct DOMAIN *domain )
+  { g_mutex_lock ( &domain->database_cleanup_mutex );
+    while (domain->database_cleanup_running)
+     { g_cond_wait ( &domain->database_cleanup_cond, &domain->database_cleanup_mutex ); }
+    g_mutex_unlock ( &domain->database_cleanup_mutex );
   }
 /*----------------------------------------------------------------------------------------------------------------------------*/

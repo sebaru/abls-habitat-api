@@ -2531,6 +2531,8 @@
      { Info ( __func__, "domain", domain_uuid, LOG_ALERT, "Memory Error. Loading Failed" ); return; }
 
     g_rw_lock_init ( &domain->Visuels_sync );
+    g_mutex_init ( &domain->database_cleanup_mutex );
+    g_cond_init ( &domain->database_cleanup_cond );
 
     domain->config = json_node_ref ( domaine_config );
     domain->uuid = g_strdup ( domain_uuid );
@@ -2592,10 +2594,13 @@
 /******************************************************************************************************************************/
  static gboolean DOMAIN_Unload_one ( gpointer domain_uuid, gpointer value, gpointer user_data )
   { struct DOMAIN *domain = value;
+    DB_Cleanup_stop ( domain );
     VISUEL_Unload_all ( domain );
     Dls_monitor_end ( domain );
     DB_Pool_end ( domain );
     g_rw_lock_clear ( &domain->Visuels_sync );
+    g_cond_clear ( &domain->database_cleanup_cond );
+    g_mutex_clear ( &domain->database_cleanup_mutex );
     Info ( __func__, "domain", domain->uuid, LOG_INFO, "Disconnected", domain_uuid );
     g_free(domain->uuid);
     Json_unref ( domain->config );
