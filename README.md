@@ -55,6 +55,16 @@ still reads the plugin configuration, parameters, and dictionary entries
 needed for validation. Omitting `dry_run` preserves the normal compilation
 behavior.
 
+## DLS bit renaming
+
+`POST /dls/rename/bit` requires access level 6 and access to the owning module
+and to every module whose source would be changed. The bit must exist uniquely;
+visuals and their generated click bits, and bits belonging to packages, are
+rejected. The target must not already occur in the dictionary, parameters,
+mappings or dashboard mappings. Existing source replacement is textual, and
+the checks and writes are not atomic; precise replacement and concurrency
+coordination remain future work.
+
 ## Synoptic deletion
 
 `DELETE /syn/delete` takes `syn_id`. Direct child synoptics, DLS modules,

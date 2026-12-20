@@ -552,6 +552,29 @@ end:
     gchar *old_acronyme = Json_get_string ( request, "old_acronyme" );
     gchar *new_acronyme = Json_get_string ( request, "new_acronyme" );
 
+    if (!strcasecmp ( old_acronyme, new_acronyme ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_CONFLICT, "Acronyms are identical", NULL ); return; }
+
+    JsonNode *check = Json_create ();                                                              /* Controle du DLS source */
+    if (!check)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+    if (!DB_Read ( domain, check, NULL,
+                   "SELECT d.tech_id,d.package,s.access_level FROM dls d "
+                   "INNER JOIN syns s USING(syn_id) WHERE d.tech_id='%s'", tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Cannot check DLS", NULL ); goto end; }
+
+    if (!Json_has_member ( check, "tech_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", NULL ); goto end; }
+
+    tech_id     = Json_get_string ( check, "tech_id" );
+    gint access = Json_get_int ( token, "access_level" );
+    if (Json_get_int ( check, "access_level" ) > access)
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", NULL ); goto end; }
+
+    const gchar *package = Json_get_string ( check, "package" );
+    if (package && strcasecmp ( package, "custom" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Package bits cannot be renamed", NULL ); goto end; }
+
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:%s', '%s:%s')",
                tech_id, old_acronyme, tech_id, new_acronyme );
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s', '%s') WHERE tech_id='%s'",
@@ -567,6 +590,8 @@ end:
     MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" );
     Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id, old_acronyme, tech_id, new_acronyme );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Rename done.", NULL );
+end:
+    Json_unref ( check );
   }
 /******************************************************************************************************************************/
 /* DLS_SET_request_post: Appelé depuis libsoup pour éditer ou creer un dls                                                    */

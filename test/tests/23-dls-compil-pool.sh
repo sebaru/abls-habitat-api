@@ -464,7 +464,9 @@ if db_domain_query "DROP TRIGGER IF EXISTS \`${TRIGGER_NAME}\`;" >/dev/null; the
 fi
 
 # A bit rename must only enqueue the source-pattern recompilation.
-db_domain_query "UPDATE dls SET sourcecode=CONCAT('/* ', tech_id, ':POOL_GUARD */') WHERE tech_id='${SOURCE_ID}';
+db_domain_query "UPDATE dls SET sourcecode=CONCAT('/* ', tech_id, ':POOL_RENAME_GUARD */') WHERE tech_id='${SOURCE_ID}';
+                 INSERT IGNORE INTO mnemos_BI (tech_id, acronyme, libelle)
+                 VALUES ('${SOURCE_ID}', 'POOL_RENAME_GUARD', 'Pool rename guard');
                  INSERT IGNORE INTO mnemos_VISUEL (tech_id, acronyme, libelle)
                  VALUES ('${SOURCE_ID}', 'POOL_GUARD', 'Pool source guard');
                  INSERT IGNORE INTO syns_motifs (dls_id, mnemo_visuel_id)
@@ -489,7 +491,7 @@ fi
 
 (
     PATTERN_RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-        "{\"tech_id\":\"${SOURCE_ID}\",\"old_acronyme\":\"POOL_GUARD\",\"new_acronyme\":\"POOL_GUARD_RENAMED\"}")
+        "{\"tech_id\":\"${SOURCE_ID}\",\"old_acronyme\":\"POOL_RENAME_GUARD\",\"new_acronyme\":\"POOL_GUARD_RENAMED\"}")
     refresh_last_http_code
     printf '%s\n%s\n' "${LAST_HTTP_CODE}" "${PATTERN_RESPONSE}" >"${SOURCE_PATTERN_OUTPUT}"
 ) &
