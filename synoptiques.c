@@ -53,14 +53,10 @@
     gboolean new_etat = Json_get_bool ( RootNode, "new_etat" );
     DB_Read ( domain, RootNode, "fils",                       /* Parcours complet: chaque fils doit être mis à jour */
               "SELECT syn_id FROM syns WHERE parent_id ='%d' AND syn_id!=1", syn_id );
-    GList *Results = json_array_get_elements ( Json_get_array ( RootNode, "fils" ) );
-    GList *results = Results;
-    while(results)
-     { JsonNode *element = results->data;
+    for (guint i = 0; i < Json_array_get_length ( RootNode, "fils" ); i++)
+     { JsonNode *element = Json_array_get_element_at ( RootNode, "fils", i );
        new_etat |= SYNOPTIQUE_Update_status_for_syn ( domain, Json_get_int ( element, "syn_id" ), target_bit );
-       results = g_list_next(results);
      }
-    g_list_free(Results);
     JsonNode *ResultNode = Json_create ();
     Json_add_int  ( ResultNode, "syn_id", syn_id );
     Json_add_bool ( ResultNode, "etat", new_etat );
@@ -144,19 +140,15 @@
      { gint access_level = Json_get_int ( RootNode, "access_level" );
        if (Http_is_authorized ( domain, token, path, msg, access_level ))
         { Audit_log ( domain, token, "SYNOPTIQUE", "Acquitter" );
-          GList *Tech_ids = json_array_get_elements ( Json_get_array ( RootNode, "tech_ids" ) );
-          GList *tech_ids = Tech_ids;
-          while(tech_ids)
-           { JsonNode *element = tech_ids->data;
+          for (guint i = 0; i < Json_array_get_length ( RootNode, "tech_ids" ); i++)
+           { JsonNode *element = Json_array_get_element_at ( RootNode, "tech_ids", i );
              gchar *tech_id  = Json_get_string ( element, "tech_id" );
              DB_Write ( domain, "UPDATE histo_msgs SET date_fixe=NOW(), nom_ack='%s' "
                                 "WHERE tech_id='%s' AND date_fin IS NULL AND nom_ack IS NULL ",
                                 name, tech_id );
              MQTT_Send_to_domain ( domain, element, "DLS/ACQUIT" );
              Audit_log ( domain, token, "DLS", "'%s' acquitté", tech_id );
-             tech_ids = g_list_next(tech_ids);
            }
-          g_list_free(Tech_ids);
           Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn ACK", NULL );
         } else Http_Send_json_response ( msg, SOUP_STATUS_UNAUTHORIZED, "Access denied", NULL );
      } else Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown synoptique", NULL );
@@ -285,10 +277,8 @@
     Json_unref ( Syn );
 
 /*-------------------------------------------------------- Save Motifs -------------------------------------------------------*/
-    GList *Visuels = json_array_get_elements ( Json_get_array ( request, "visuels" ) );
-    GList *visuels = Visuels;
-    while(visuels)
-     { JsonNode *element = visuels->data;
+    for (guint i = 0; i < Json_array_get_length ( request, "visuels" ); i++)
+     { JsonNode *element = Json_array_get_element_at ( request, "visuels", i );
        DB_Write ( domain, "UPDATE syns_motifs "
                           "INNER JOIN dls USING (dls_id) "
                           "INNER JOIN syns USING (syn_id) "
@@ -301,9 +291,7 @@
                           Json_get_int ( element, "layer" ),
                           syn_id, Json_get_int ( element, "syn_motif_id" )
                 );
-       visuels = g_list_next(visuels);
      }
-    g_list_free(Visuels);
 
     Audit_log ( domain, token, "SYNOPTIQUE", "Sauvegarde du synoptique '%s'", page );
     DB_Cache_invalidate ( domain );
