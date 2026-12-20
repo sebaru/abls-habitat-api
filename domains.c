@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 133
+ #define DOMAIN_DATABASE_VERSION 134
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -695,6 +695,18 @@
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;");
 
     DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `mnemos_TRIGGER` ("
+               "`mnemo_trigger_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`deletable` BOOLEAN NOT NULL DEFAULT 1,"
+               "`tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL,"
+               "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+               "`used` BOOLEAN NOT NULL DEFAULT 0,"
+               "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "UNIQUE (`tech_id`,`acronyme`),"
+               "CONSTRAINT `fk_mnemos_trigger_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
+
+              DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `mnemos_DO` ("
                "`mnemo_do_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
                "`deletable` BOOLEAN NOT NULL DEFAULT '1',"
@@ -2394,6 +2406,19 @@
      { if (!DB_Write ( domain, "ALTER TABLE `dls` CHANGE COLUMN IF EXISTS `errorlog` `error_log` "
                                "TEXT COLLATE utf8_unicode_ci NOT NULL DEFAULT 'No Error'" )) return;
      }
+    if (db_version<134)
+     { if (!DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `mnemos_TRIGGER` ("
+               "`mnemo_trigger_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`deletable` BOOLEAN NOT NULL DEFAULT 1,"
+               "`tech_id` VARCHAR(32) COLLATE utf8_unicode_ci NOT NULL,"
+               "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
+               "`used` BOOLEAN NOT NULL DEFAULT 0,"
+               "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "UNIQUE (`tech_id`,`acronyme`),"
+               "CONSTRAINT `fk_mnemos_trigger_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" )) return;
+     }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,
                "CREATE OR REPLACE VIEW agents AS "
@@ -2417,6 +2442,7 @@
                "SELECT syn_id,            'SYNOPTIQUE', page,    NULL,      libelle, 'none',          1         FROM syns            UNION "
                "SELECT mnemo_ai_id,       'AI',         tech_id, acronyme,  libelle, unite,           deletable FROM mnemos_AI       UNION "
                "SELECT mnemo_di_id,       'DI',         tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_DI       UNION "
+               "SELECT mnemo_trigger_id,  'TRIGGER',    tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_TRIGGER  UNION "
                "SELECT mnemo_do_id,       'DO',         tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_DO       UNION "
                "SELECT mnemo_ao_id,       'AO',         tech_id, acronyme,  libelle, unite,           deletable FROM mnemos_AO       UNION "
                "SELECT mnemo_bi_id,       'BI',         tech_id, acronyme,  libelle, 'boolean',       deletable FROM mnemos_BI       UNION "

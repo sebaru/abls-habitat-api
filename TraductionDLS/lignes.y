@@ -77,7 +77,7 @@
 %token <val>    T_HEURE LUNDI MARDI MERCREDI JEUDI VENDREDI SAMEDI DIMANCHE
 %type  <val>    jour_semaine
 
-%token <val>    T_BISTABLE T_MONOSTABLE T_DIGITAL_INPUT T_ANALOG_OUTPUT T_TEMPO T_HORLOGE
+%token <val>    T_BISTABLE T_MONOSTABLE T_DIGITAL_INPUT T_TRIGGER T_ANALOG_OUTPUT T_TEMPO T_HORLOGE
 %token <val>    T_MSG T_VISUEL T_CPT_H T_CPT_IMP T_ANALOG_INPUT T_START T_REGISTRE T_DIGITAL_OUTPUT T_WATCHDOG
 %type  <val>    alias_classe
 
@@ -151,6 +151,7 @@ une_definition: T_DEFINE ID EQUIV alias_classe liste_options PVIRGULE
 alias_classe:     T_BISTABLE
                 | T_MONOSTABLE
                 | T_DIGITAL_INPUT
+                | T_TRIGGER
                 | T_MSG
                 | T_TEMPO
                 | T_VISUEL
@@ -178,7 +179,7 @@ listeInstr:     une_instr listeInstr
                                   " }\n%s", taille, $1->line_number, $1->condition->chaine, $1->actions->alors, ($2 ? $2 : "/**/") );
                     }
                    else if ($1 && $1->condition->is_bool == TRUE) /* Si la condition est booléenne */
-                    { gint taille  = $1->condition->taille + $1->actions->taille_alors + $1->actions->taille_sinon + ($2 ? strlen($2) : 0) + 256;
+                    { gint taille  = $1->condition->taille + $1->actions->taille_alors + $1->actions->taille_sinon + ($2 ? strlen($2) : 0) + 512;
                       gchar *sinon = ($1->actions->sinon ? $1->actions->sinon : "/* no sinon action */");
                       if ( Get_option_entier($1->options, T_DAA, 0) || Get_option_entier($1->options, T_DAD, 0) )
                        { taille +=1024;
@@ -216,7 +217,7 @@ listeInstr:     une_instr listeInstr
                                      Get_option_entier($1->options, T_DAD, 0), sinon, ($2 ? $2 : "/**/") );
                        }
                       else
-                       { gint  taille = $1->condition->taille + $1->actions->taille_alors + $1->actions->taille_sinon + ($2 ? strlen($2) : 0) + 256;
+                       { gint taille = $1->condition->taille + $1->actions->taille_alors + $1->actions->taille_sinon + ($2 ? strlen($2) : 0) + 512;
                          gchar *sinon = ($1->actions->sinon ? $1->actions->sinon : "/* no sinon action */");
                          $$ = New_chaine( taille );
                          g_snprintf( $$, taille,
@@ -541,6 +542,7 @@ une_action:     T_NOP
                                  alias->classe==T_BUS ||
                                  alias->classe==T_VISUEL ||
                                  alias->classe==T_WATCHDOG ||
+                                 alias->classe==T_TRIGGER ||
                                  alias->classe==T_MONOSTABLE)
                          )
                        { Emettre_erreur_new( scan_instance, "'/%s' ne peut s'utiliser", alias->acronyme );
@@ -560,6 +562,7 @@ une_action:     T_NOP
                          case T_DIGITAL_OUTPUT: $$=New_action_sortie( scan_instance, alias, $1 );  break;
                          case T_ANALOG_OUTPUT : $$=New_action_AO( scan_instance, alias, all_options ); break;
                          case T_DIGITAL_INPUT : $$=New_action_DI( scan_instance, alias ); break;
+                         case T_TRIGGER       : $$=New_action_TRIGGER( scan_instance, alias ); break;
                          default: { Emettre_erreur_new( scan_instance, "'%s:%s' syntax error", alias->tech_id, alias->acronyme );
                                     $$=NULL;
                                   }

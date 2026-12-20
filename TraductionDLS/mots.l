@@ -66,6 +66,7 @@ newline       [\n\r]+
 "_AO"                      { yylval->val = T_ANALOG_OUTPUT; return T_ANALOG_OUTPUT; }
 "_E"                       { yylval->val = T_DIGITAL_INPUT; return T_DIGITAL_INPUT; }
 "_DI"                      { yylval->val = T_DIGITAL_INPUT; return T_DIGITAL_INPUT; }
+"_TRIGGER"                 { yylval->val = T_TRIGGER;       return T_TRIGGER;       }
 "_A"                       { yylval->val = T_DIGITAL_OUTPUT;return T_DIGITAL_OUTPUT;}
 "_DO"                      { yylval->val = T_DIGITAL_OUTPUT;return T_DIGITAL_OUTPUT;}
 "_I"                       { yylval->val = T_VISUEL;        return T_VISUEL;        }

@@ -345,6 +345,17 @@
     return(action);
   }
 /******************************************************************************************************************************/
+/* New_action_TRIGGER: Prépare une demande d'impulsion pour un trigger                                                        */
+/* Entrées: l'instance du scanner et l'alias du trigger                                                                       */
+/* Sortie: l'action générée, ou NULL                                                                                          */
+/******************************************************************************************************************************/
+ struct ACTION *New_action_TRIGGER ( void *scan_instance, struct ALIAS *alias )
+  { struct ACTION *action = New_action();
+    if (!action) return NULL;
+    action->alors = g_strdup_printf ( "   Dls_data_TRIGGER_set_pulse ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
+    return action;
+  }
+/******************************************************************************************************************************/
 /* New_action_cpt_h: Prepare une struct action avec une commande CPTH                                                         */
 /* Entrées: numero du monostable, sa logique                                                                                  */
 /* Sortie: la structure action                                                                                                */

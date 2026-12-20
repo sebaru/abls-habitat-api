@@ -55,6 +55,18 @@ still reads the plugin configuration, parameters, and dictionary entries
 needed for validation. Omitting `dry_run` preserves the normal compilation
 behavior.
 
+## DLS triggers
+
+Declare a trigger with `#define REQUEST <-> _TRIGGER;`. A true action condition
+requests an impulse on each run, including while it remains true. Requests
+before the owner's next run are combined; the owner alone can read the trigger
+as a condition, without a `/` prefix. Pending impulses are not saved across
+reloads or restarts.
+Deploy the matching API and DLS agent ABI together.
+
+In a `switch`, DI pulse actions are requested on every run in which their
+branch is selected.
+
 ## DLS bit renaming
 
 `POST /dls/rename/bit` requires access level 6 and access to the owning module

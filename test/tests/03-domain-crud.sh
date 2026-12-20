@@ -148,7 +148,7 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "133" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    assert_master_db_field "domains" "db_version" "134" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""
@@ -194,6 +194,14 @@ if [[ -n "${NEW_DOMAIN_UUID}" ]]; then
             "${NEW_DOMAIN_UUID}" \
             -e "${sql}" 2>/dev/null
     }
+
+    NEW_TRIGGER_TABLE=$(domain_db_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mnemos_TRIGGER';")
+    _test_start
+    if [[ "${NEW_TRIGGER_TABLE}" == "1" ]]; then
+        _test_pass "Le nouveau domaine possède la table des triggers"
+    else
+        _test_fail "Table des triggers absente du nouveau domaine" "tables=${NEW_TRIGGER_TABLE}"
+    fi
 
     DLS_COMPIL_STATUS_COLUMNS=$(domain_db_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dls' AND COLUMN_NAME='compil_status';")
     _test_start

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/../lib/test-utils.sh"
+
+log_suite "Suite 27 - DLS TRIGGER"
+ADMIN_TOKEN=$(make_admin_token)
+ORIGINAL_SOURCE=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10), '') FROM dls WHERE tech_id='TEST_DLS';")
+SOURCE='#define REQUEST <-> _TRIGGER(libelle="Demande");
+#define NEXT <-> _TRIGGER(libelle="Suivant");
+#define OR_OUT <-> _TRIGGER;
+#define INPUT <-> _DI;
+#define GATE <-> _DI;
+#define OUTPUT <-> _DI;
+- REQUEST -> NEXT, INPUT;
+- (REQUEST + GATE) -> OR_OUT, OUTPUT;
+switch
+ | - REQUEST -> NEXT, INPUT;
+ | - -> INPUT;
+'
+PAYLOAD=$(jq -cn --arg sourcecode "${SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
+assert_http_status 200 "Compilation TRIGGER"
+ERRORS=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TEST_DLS';")
+CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_DLS';")
+ROWS=$(db_domain_query "SELECT COUNT(*) FROM dictionnaire WHERE tech_id='TEST_DLS' AND classe='TRIGGER' AND acronyme IN ('REQUEST','NEXT','OR_OUT');")
+_test_start
+if [[ "${ERRORS}" == "0" && "${ROWS}" == "3" &&
+      "${CODEC}" == *"Dls_data_TRIGGER_lookup("* &&
+      "${CODEC}" == *"Dls_data_TRIGGER_set_pulse"* &&
+      "${CODEC}" == *"Dls_data_TRIGGER_get ( _TEST_DLS_REQUEST )"* &&
+      "${CODEC}" != *"trigger_enabled"* &&
+      "${CODEC}" != *"trigger_baseline"* &&
+      "${CODEC}" != *"switch_epoch"* &&
+      "${CODEC}" != *"last_selected"* ]]; then
+    _test_pass "TRIGGER déclaré et généré dans une instruction et un switch"
+else
+    _test_fail "Compilation TRIGGER incorrecte" "errors=${ERRORS}, rows=${ROWS}, codec=${CODEC}"
+fi
+
+NEGATED_PAYLOAD=$(jq -cn '{tech_id:"TEST_DLS",sourcecode:"#define REQUEST <-> _TRIGGER;\n- /REQUEST -> _NOP;",dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${NEGATED_PAYLOAD}")
+assert_http_status 200 "Vérification d'une condition TRIGGER inversée"
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("Use of / is forbidden in front of TRIGGER"))' >/dev/null; then
+    _test_pass "La négation directe d'un TRIGGER est refusée"
+else
+    _test_fail "La négation directe d'un TRIGGER n'a pas été refusée" "${RESPONSE}"
+fi
+
+RESPONSE=$(api_call_agent POST /run/dls/load "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "Chargement des définitions TRIGGER par l'agent"
+_test_start
+if echo "${RESPONSE}" | jq -e '[.mnemos_TRIGGER[] | select(.acronyme == "REQUEST" and (has("etat") | not))] | length == 1' >/dev/null; then
+    _test_pass "La définition est transmise sans état sauvegardé"
+else
+    _test_fail "Définition TRIGGER absente ou état persisté" "${RESPONSE}"
+fi
+
+run_generated_codec() {
+    local tech_id="$1" mode="$2" tmp_dir result
+    tmp_dir=$(mktemp -d)
+    mkdir "${tmp_dir}/abls-agent-dls"
+    ln -s "${DLS_AGENT_SOURCE}/include/dls_plugin.h" "${tmp_dir}/abls-agent-dls/dls_plugin.h"
+    db_domain_query "SELECT REPLACE(TO_BASE64(codec), CHAR(10), '') FROM dls WHERE tech_id='${tech_id}';" | base64 -d > "${tmp_dir}/codec.c"
+    if gcc -ffunction-sections -fdata-sections -Wl,--gc-sections \
+        -I"${tmp_dir}" -I"${DLS_AGENT_SOURCE}/include" \
+        $(pkg-config --cflags glib-2.0 json-glib-1.0 abls-libs abls-agent-libs) \
+        -D"${mode}" -DGENERATED_CODEC="\"${tmp_dir}/codec.c\"" \
+        "${SCRIPT_DIR}/../trigger-codec.c" "${DLS_AGENT_SOURCE}/src/The_dls_TRIGGER.c" \
+        $(pkg-config --libs glib-2.0) -o "${tmp_dir}/trigger-codec" &&
+        "${tmp_dir}/trigger-codec"; then result=0; else result=1; fi
+    rm -f "${tmp_dir}/trigger-codec" "${tmp_dir}/codec.c" "${tmp_dir}/abls-agent-dls/dls_plugin.h"
+    rmdir "${tmp_dir}/abls-agent-dls" "${tmp_dir}"
+    return "${result}"
+}
+
+if [[ -n "${DLS_AGENT_SOURCE:-}" ]]; then
+    _test_start
+    if run_generated_codec TEST_DLS TEST_TRIGGER_OWNER; then
+        _test_pass "Code généré et runtime : impulsions successives, OU et switch"
+    else
+        _test_fail "Exécution du code TRIGGER généré"
+    fi
+else
+    log_info "Exécution du code généré non testée : définir DLS_AGENT_SOURCE vers ABLS-AGENT-DLS"
+fi
+
+db_domain_query "INSERT INTO dls (tech_id, syn_id, name, shortname) VALUES ('TRIGGER_SENDER', 1, 'Trigger sender', 'Trigger sender');" >/dev/null
+SENDER_SOURCE='- _TRUE -> TEST_DLS:REQUEST;'
+SENDER_PAYLOAD=$(jq -cn --arg sourcecode "${SENDER_SOURCE}" '{tech_id:"TRIGGER_SENDER",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${SENDER_PAYLOAD}")
+assert_http_status 200 "Compilation d'un émetteur externe"
+SENDER_ERRORS=$(db_domain_query "SELECT error_count FROM dls WHERE tech_id='TRIGGER_SENDER';")
+SENDER_CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TRIGGER_SENDER';")
+_test_start
+if [[ "${SENDER_ERRORS}" == "0" &&
+      "${SENDER_CODEC}" == *'Dls_data_TRIGGER_lookup("TEST_DLS", "REQUEST")'* &&
+      "${SENDER_CODEC}" == *'Dls_data_TRIGGER_set_pulse ( plugin, _TEST_DLS_REQUEST )'* &&
+      "${SENDER_CODEC}" != *'if(prev_state!=1) Dls_data_TRIGGER_set_pulse'* ]]; then
+    _test_pass "La demande externe n'est pas filtrée par prev_state"
+else
+    _test_fail "Compilation de la demande externe incorrecte" "errors=${SENDER_ERRORS}, codec=${SENDER_CODEC}"
+fi
+
+if [[ -n "${DLS_AGENT_SOURCE:-}" ]]; then
+    _test_start
+    if run_generated_codec TRIGGER_SENDER TEST_TRIGGER_SENDER; then
+        _test_pass "Une condition maintenue vraie demande une impulsion à chaque run"
+    else
+        _test_fail "Une condition maintenue vraie n'émet pas à chaque run"
+    fi
+fi
+
+READ_PAYLOAD=$(jq -cn '{tech_id:"TRIGGER_SENDER",sourcecode:"- TEST_DLS:REQUEST -> _NOP;",dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${READ_PAYLOAD}")
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("only be read by its owner"))' >/dev/null; then
+    _test_pass "La lecture d'un trigger étranger est refusée"
+else
+    _test_fail "Lecture d'un trigger étranger non refusée" "${RESPONSE}"
+fi
+db_domain_query "DELETE FROM dls WHERE tech_id='TRIGGER_SENDER';" >/dev/null
+
+db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${ORIGINAL_SOURCE}') WHERE tech_id='TEST_DLS';" >/dev/null
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 200 "Restauration après test TRIGGER"
+assert_db_count "mnemos_TRIGGER" "0" "Suppression des définitions retirées" "tech_id='TEST_DLS'"
+print_suite_summary "Suite 27 - DLS TRIGGER"
+[[ ${TESTS_FAILED} -eq 0 ]]

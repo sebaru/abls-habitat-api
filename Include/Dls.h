@@ -29,7 +29,7 @@
  #define _DLS_H_
 
  /* Must match the DLS ABI supported by abls-agent-dls. */
- #define DLS_ABI_VERSION 3
+ #define DLS_ABI_VERSION 4
 
  #define DLS_MONITOR_WATCHER_TTL 300     /* 30 secondes sans keepalive du navigateur et l'observateur est oublié (en top 10Hz) */
  #define ARCHIVE_NONE           0
@@ -101,6 +101,7 @@
  extern gboolean Mnemo_auto_create_AO_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src,
                                                     gchar *unite_src, gint archivage );
  extern gboolean Mnemo_auto_create_DI_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src, gchar *map_sms_src );
+ extern gboolean Mnemo_auto_create_TRIGGER_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src );
  extern gboolean Mnemo_auto_create_DI_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src );
  extern gboolean Mnemo_auto_create_DO_from_dls ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *libelle_src );
  extern gboolean Mnemo_auto_create_DO_from_agent ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme, gchar *description_src, gboolean mono );

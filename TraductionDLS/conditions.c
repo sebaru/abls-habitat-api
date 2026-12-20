@@ -114,6 +114,24 @@
     return(condition);
   }
 /******************************************************************************************************************************/
+/* New_condition_trigger: Prepare la condition associée à un trigger                                                          */
+/* Entrées: l'instance du scanner, la négation, l'alias et ses options                                                        */
+/* Sortie: la condition générée, ou NULL                                                                                      */
+/******************************************************************************************************************************/
+ static struct CONDITION *New_condition_trigger( void *scan_instance, int barre, struct ALIAS *alias, GList *options )
+  { if (barre)
+     { Emettre_erreur_new ( scan_instance, "Use of / is forbidden in front of TRIGGER '%s:%s'", alias->tech_id, alias->acronyme ); return NULL; }
+    struct DLS_TRAD *scanner = DlsScanner_get_extra ( scan_instance );
+    if (strcasecmp ( alias->tech_id, Json_get_string ( scanner->PluginNode, "tech_id" ) ))
+     { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' can only be read by its owner", alias->tech_id, alias->acronyme ); return NULL; }
+    struct CONDITION *condition = New_condition ( TRUE, 384 );
+    if (condition)
+     { g_snprintf ( condition->chaine, condition->taille, "Dls_data_TRIGGER_get ( _%s_%s )",
+                    alias->tech_id, alias->acronyme );
+     }
+    return condition;
+  }
+/******************************************************************************************************************************/
 /* New_condition_sortie_tor: Prepare la chaine de caractere associée à la condition, en respectant les options                */
 /* Entrées: numero du bit bistable et sa liste d'options                                                                      */
 /* Sortie: la chaine de caractere en C                                                                                        */
@@ -311,6 +329,7 @@
 
     switch(alias->classe)                                                  /* On traite que ce qui peut passer en "condition" */
      { case T_TEMPO :         return ( New_condition_tempo( scan_instance, barre, alias, options ) );
+       case T_TRIGGER:        return ( New_condition_trigger( scan_instance, barre, alias, options ) );
        case T_DIGITAL_INPUT:  return ( New_condition_entree( scan_instance, barre, alias, options ) );
        case T_DIGITAL_OUTPUT: return ( New_condition_sortie_tor( scan_instance, barre, alias, options ) );
        case T_BISTABLE:       return ( New_condition_bi( scan_instance, barre, alias, options ) );

@@ -725,6 +725,7 @@ end:
     if (!RootNode) return;
 
          if ( ! strcasecmp ( classe, "DI" ) )       table = "mnemos_DI";
+    else if ( ! strcasecmp ( classe, "TRIGGER" ) )  table = "mnemos_TRIGGER";
     else if ( ! strcasecmp ( classe, "AI" ) )       table = "mnemos_AI";
     else if ( ! strcasecmp ( classe, "DO" ) )       table = "mnemos_DO";
     else if ( ! strcasecmp ( classe, "AO" ) )       table = "mnemos_AO";
@@ -1001,6 +1002,7 @@ end:
             retour &= DB_Read ( domain, RootNode, "mnemos_BI",       "SELECT * FROM mnemos_BI WHERE tech_id='%s'", tech_id );
             retour &= DB_Read ( domain, RootNode, "mnemos_MONO",     "SELECT * FROM mnemos_MONO WHERE tech_id='%s'", tech_id );
             retour &= DB_Read ( domain, RootNode, "mnemos_DI",       "SELECT * FROM mnemos_DI WHERE tech_id='%s'", tech_id );
+            retour &= DB_Read ( domain, RootNode, "mnemos_TRIGGER",  "SELECT * FROM mnemos_TRIGGER WHERE tech_id='%s'", tech_id );
             retour &= DB_Read ( domain, RootNode, "mnemos_DO",       "SELECT * FROM mnemos_DO WHERE tech_id='%s'", tech_id );
             retour &= DB_Read ( domain, RootNode, "mnemos_AI",       "SELECT * FROM mnemos_AI WHERE tech_id='%s'", tech_id );
             retour &= DB_Read ( domain, RootNode, "mnemos_AO",       "SELECT * FROM mnemos_AO WHERE tech_id='%s'", tech_id );

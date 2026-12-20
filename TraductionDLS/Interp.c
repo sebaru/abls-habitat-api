@@ -259,8 +259,7 @@
         }
        case T_DIGITAL_INPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
-           { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             gchar *map_sms = Get_option_chaine ( alias->options, T_MAP_SMS, NULL );
+           { gchar *map_sms = Get_option_chaine ( alias->options, T_MAP_SMS, NULL );
              if (map_sms) Json_add_bool ( Dls_scanner->PluginNode, "need_remap" , TRUE);
              if (!Dls_scanner->dry_run)
               { Mnemo_auto_create_DI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms ); }
@@ -269,10 +268,20 @@
           Emettre( Dls_scanner->scan_instance, chaine );
           break;
         }
+       case T_TRIGGER:
+        { if (!strcmp ( alias->tech_id, plugin_tech_id ))
+           { if (!Dls_scanner->dry_run)
+              { if (!Mnemo_auto_create_TRIGGER_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ))
+                 { Emettre_erreur_new ( scan_instance, "Unable to create TRIGGER '%s:%s'", plugin_tech_id, alias->acronyme ); }
+              }
+           }
+          g_snprintf ( chaine, sizeof chaine, " static struct DLS_TRIGGER *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
+          Emettre ( Dls_scanner->scan_instance, chaine );
+          break;
+        }
        case T_DIGITAL_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
-           { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             if (!Dls_scanner->dry_run)
+           { if (!Dls_scanner->dry_run)
               { Mnemo_auto_create_DO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_DO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
@@ -281,8 +290,7 @@
         }
        case T_ANALOG_OUTPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
-           { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             if (!Dls_scanner->dry_run)
+           { if (!Dls_scanner->dry_run)
               { Mnemo_auto_create_AO_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AO *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
@@ -291,8 +299,7 @@
         }
        case T_ANALOG_INPUT:
         { if (!strcmp(alias->tech_id, plugin_tech_id))
-           { gchar *libelle = Get_option_chaine ( alias->options, T_LIBELLE, NULL );
-             if (!Dls_scanner->dry_run)
+           { if (!Dls_scanner->dry_run)
               { Mnemo_auto_create_AI_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ); }
            }
           g_snprintf(chaine, sizeof(chaine), " static struct DLS_AI *_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
@@ -543,6 +550,8 @@ end:
      { alias = New_alias ( scan_instance, tech_id, acronyme, T_VISUEL, options ); }
     else if ( !strcmp ( Json_get_string ( result, "classe" ), "DI" ) )
      { alias = New_alias ( scan_instance, tech_id, acronyme, T_DIGITAL_INPUT, options ); }
+    else if ( !strcmp ( Json_get_string ( result, "classe" ), "TRIGGER" ) )
+     { alias = New_alias ( scan_instance, tech_id, acronyme, T_TRIGGER, options ); }
     else if ( !strcmp ( Json_get_string ( result, "classe" ), "DO" ) )
      { alias = New_alias ( scan_instance, tech_id, acronyme, T_DIGITAL_OUTPUT, options ); }
     else if ( !strcmp ( Json_get_string ( result, "classe" ), "AI" ) )
@@ -729,6 +738,7 @@ end:
        DB_Write ( domain, "UPDATE `mnemos_CI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
        DB_Write ( domain, "UPDATE `mnemos_CH`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
        DB_Write ( domain, "UPDATE `mnemos_DI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
+       DB_Write ( domain, "UPDATE `mnemos_TRIGGER`  SET used=0 WHERE tech_id='%s'", plugin_tech_id );
        DB_Write ( domain, "UPDATE `mnemos_DO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
        DB_Write ( domain, "UPDATE `mnemos_AI`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
        DB_Write ( domain, "UPDATE `mnemos_AO`       SET used=0 WHERE tech_id='%s'", plugin_tech_id );
@@ -898,6 +908,12 @@ end:
              Emettre ( Dls_scanner->scan_instance, chaine );
              break;
            }
+          case T_TRIGGER:
+           { g_snprintf ( chaine, sizeof chaine, "_%s_%s = Dls_data_TRIGGER_lookup(\"%s\", \"%s\");\n",
+                          alias->tech_id, alias->acronyme, alias->tech_id, alias->acronyme );
+             Emettre ( Dls_scanner->scan_instance, chaine );
+             break;
+           }
           case T_DIGITAL_OUTPUT:
            { g_snprintf ( chaine, sizeof(chaine), "_%s_%s = Dls_data_DO_lookup(\"%s\", \"%s\");\n",
                           alias->tech_id, alias->acronyme, alias->tech_id, alias->acronyme );
@@ -1037,6 +1053,7 @@ end:
        DB_Write ( domain, "DELETE FROM mnemos_AI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
        DB_Write ( domain, "DELETE FROM mnemos_AO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
        DB_Write ( domain, "DELETE FROM mnemos_DI       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
+       DB_Write ( domain, "DELETE FROM mnemos_TRIGGER  WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
        DB_Write ( domain, "DELETE FROM mnemos_DO       WHERE deletable=1 AND used=0 AND tech_id='%s' ", plugin_tech_id );
        DB_Write ( domain, "DELETE FROM mnemos_REGISTRE WHERE used=0 AND tech_id='%s' ", plugin_tech_id );
        DB_Write ( domain, "DELETE FROM mnemos_TEMPO    WHERE used=0 AND tech_id='%s' ", plugin_tech_id );

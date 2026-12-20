@@ -111,6 +111,7 @@ add_executable(abls-habitat-api
   mnemo_BI.c
   mnemo_MONO.c
   mnemo_DI.c
+  mnemo_TRIGGER.c
   mnemo_HORLOGE.c
   mnemo_DO.c
   mnemo_AI.c
