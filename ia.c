@@ -447,7 +447,7 @@
 /* Actions proposables par l'assistant.                                                                                       */
 /* L'IA propose une action dans un bloc ```abls-action; l'API la verifie ici (existence, droits, coherence) et renvoie a la  */
 /* console un objet complet a faire confirmer. La console appelle ensuite la route REST habituelle, qui reverifie les droits. */
-/* Chaque fonction de verification ne recoit que des tech_id deja valides syntaxiquement (pas d'injection SQL possible).     */
+/* Les cibles texte sont validees comme tech_id; les cibles numeriques sont verifiees par leur fonction d'action.             */
 /******************************************************************************************************************************/
  static gboolean IA_get_boolean ( JsonObject *object, const gchar *name, gboolean *value )
   { JsonNode *node = object ? json_object_get_member ( object, name ) : NULL;
@@ -665,10 +665,86 @@ end:
     return(action);
   }
 
+ static JsonNode *IA_check_syn ( struct DOMAIN *domain, JsonObject *proposal, gint user_access_level, gchar **error )
+  { JsonNode *id = json_object_get_member ( proposal, "syn_id" );
+    if (!id || !JSON_NODE_HOLDS_VALUE ( id ) || json_node_get_value_type ( id ) != G_TYPE_INT64 ||
+        json_node_get_int ( id ) < 1 || json_node_get_int ( id ) > G_MAXINT)
+     { *error = g_strdup ( "Identifiant de synoptique invalide" ); return(NULL); }
+    gint syn_id = json_node_get_int ( id );
+    const gchar *type = IA_object_get_string ( proposal, "action" );
+    if ((!strcmp ( type, "syn_delete" ) && syn_id < 10000) || syn_id == 1)
+     { *error = g_strdup ( "Ce synoptique est protégé" ); return(NULL); }
+    JsonNode *syn = Json_create ();
+    if (!syn || !DB_Read ( domain, syn, NULL,
+         "SELECT s.syn_id,s.page,s.libelle,s.parent_id,p.page AS parent_page "
+         "FROM syns s LEFT JOIN syns p ON p.syn_id=s.parent_id AND p.access_level<=%d "
+         "WHERE s.syn_id=%d AND s.access_level<=%d", user_access_level, syn_id, user_access_level ))
+     { if (syn) Json_unref ( syn ); *error = g_strdup ( "Impossible de vérifier le synoptique" ); return(NULL); }
+    if (!Json_has_member ( syn, "syn_id" ))
+     { Json_unref ( syn ); *error = g_strdup ( "Synoptique introuvable ou inaccessible" ); return(NULL); }
+    if (!strcmp ( type, "syn_delete" )) return(syn);
+    const gchar *libelle = IA_object_get_string ( proposal, "libelle" );
+    const gchar *page = IA_object_get_string ( proposal, "new_page" );
+    JsonNode *parent = json_object_get_member ( proposal, "parent_id" );
+    if ((!libelle && !page && !parent) ||
+        (json_object_has_member ( proposal, "libelle" ) && (!libelle || !*libelle || g_utf8_strlen ( libelle, -1 ) > 128)) ||
+        (json_object_has_member ( proposal, "new_page" ) && (!page || !*page || g_utf8_strlen ( page, -1 ) > 32)) ||
+        (parent && (!JSON_NODE_HOLDS_VALUE ( parent ) || json_node_get_value_type ( parent ) != G_TYPE_INT64 ||
+                    json_node_get_int ( parent ) < 1 || json_node_get_int ( parent ) > G_MAXINT)))
+     { Json_unref ( syn ); *error = g_strdup ( "Modification de synoptique invalide" ); return(NULL); }
+    if (page)
+     { gchar *escaped = Normaliser_chaine ( (gchar *)page );
+       JsonNode *duplicate = Json_create ();
+       gboolean checked = escaped && duplicate && DB_Read ( domain, duplicate, NULL,
+         "SELECT syn_id FROM syns WHERE page='%s' AND syn_id<>%d", escaped, syn_id );
+       g_free ( escaped );
+       if (!checked || Json_has_member ( duplicate, "syn_id" ))
+        { if (duplicate) Json_unref ( duplicate ); Json_unref ( syn );
+          *error = g_strdup ( checked ? "Cette page existe déjà" : "Impossible de vérifier la page" ); return(NULL); }
+       Json_unref ( duplicate );
+     }
+    if (parent)
+     { JsonNode *destination = Json_create ();
+       if (!destination || !DB_Read ( domain, destination, NULL, "SELECT syn_id,page FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                      (gint)json_node_get_int ( parent ), user_access_level ))
+        { if (destination) Json_unref ( destination ); Json_unref ( syn );
+          *error = g_strdup ( "Impossible de vérifier le parent" ); return(NULL); }
+       if (!Json_has_member ( destination, "syn_id" ) || json_node_get_int ( parent ) == syn_id)
+        { Json_unref ( destination ); Json_unref ( syn ); *error = g_strdup ( "Parent invalide ou inaccessible" ); return(NULL); }
+       JsonNode *ancestors = Json_create ();
+       gboolean checked = ancestors && DB_Read ( domain, ancestors, NULL,
+         "WITH RECURSIVE ancestors AS (SELECT syn_id,parent_id FROM syns WHERE syn_id=%d UNION DISTINCT "
+         "SELECT s.syn_id,s.parent_id FROM syns s INNER JOIN ancestors a ON s.syn_id=a.parent_id WHERE a.syn_id<>a.parent_id) "
+         "SELECT COUNT(*) AS found FROM ancestors WHERE syn_id=%d", (gint)json_node_get_int ( parent ), syn_id );
+       if (!checked || Json_get_int ( ancestors, "found" ))
+        { if (ancestors) Json_unref ( ancestors ); Json_unref ( destination ); Json_unref ( syn );
+          *error = g_strdup ( checked ? "Le parent est un descendant du synoptique" : "Impossible de vérifier le parent" ); return(NULL); }
+       Json_unref ( ancestors );
+       if (json_node_get_int ( parent ) != Json_get_int ( syn, "parent_id" ))
+        { JsonNode *descendants = Json_create ();
+          checked = descendants && DB_Read ( domain, descendants, NULL,
+            "WITH RECURSIVE descendants AS (SELECT syn_id,parent_id,access_level FROM syns WHERE syn_id=%d UNION DISTINCT "
+            "SELECT s.syn_id,s.parent_id,s.access_level FROM syns s INNER JOIN descendants d ON s.parent_id=d.syn_id "
+            "WHERE s.syn_id<>d.syn_id) SELECT COUNT(*) AS hidden FROM descendants WHERE access_level>%d",
+            syn_id, user_access_level );
+          if (!checked || Json_get_int ( descendants, "hidden" ))
+           { if (descendants) Json_unref ( descendants ); Json_unref ( destination ); Json_unref ( syn );
+             *error = g_strdup ( checked ? "Droits insuffisants sur le sous-arbre" : "Impossible de vérifier le sous-arbre" ); return(NULL); }
+          Json_unref ( descendants );
+        }
+       Json_add_int ( syn, "new_parent_id", Json_get_int ( destination, "syn_id" ) );
+       Json_add_string ( syn, "new_parent_page", Json_get_string ( destination, "page" ) );
+       Json_unref ( destination );
+     }
+    if (libelle) Json_add_string ( syn, "new_libelle", (gchar *)libelle );
+    if (page) Json_add_string ( syn, "new_page", (gchar *)page );
+    return(syn);
+  }
+
  struct IA_ACTION_DEF
   { const gchar *name;
     guint contexts;                                                                   /* Pages ou l'action est proposable */
-    const gchar *target_field;                                        /* Champ portant le tech_id du module vise par l'action */
+    const gchar *target_field;                                                        /* Champ identifiant la cible de l'action */
     const gchar *prompt;                                                     /* Description donnee a l'IA, avec le format JSON */
     JsonNode *(*check)( struct DOMAIN *, JsonObject *, gint, gchar ** );
   };
@@ -676,6 +752,7 @@ end:
  #define IA_CTX_DLS_LIST   0x02
  #define IA_CTX_AGENT_LIST 0x04
  #define IA_CTX_AGENT_DETAIL 0x08
+ #define IA_CTX_SYN_LIST 0x10
 
  static const struct IA_ACTION_DEF IA_ACTIONS[] =
   { { "dls_rename", IA_CTX_DLS_EDITOR | IA_CTX_DLS_LIST, "old_tech_id",
@@ -709,6 +786,12 @@ end:
       "ouvrir le formulaire de création, demander la classe et le tech_id si absents, jamais de secret; "
       "server_tech_id est facultatif et ne doit être indiqué que si le serveur est connu: "
       "{\"action\":\"agent_create\",\"agent_tech_id\":\"...\",\"classe\":\"gpiod\",\"server_tech_id\":\"...\"}", IA_check_agent_create },
+    { "syn_delete", IA_CTX_SYN_LIST, "syn_id",
+      "supprimer un synoptique; ses enfants, DLS, tableaux et caméras sont rattachés au parent: "
+      "{\"action\":\"syn_delete\",\"syn_id\":10000}", IA_check_syn },
+    { "syn_set", IA_CTX_SYN_LIST, "syn_id",
+      "modifier le libellé, la page ou le parent (ne fournir que les champs à changer): "
+      "{\"action\":\"syn_set\",\"syn_id\":10000,\"libelle\":\"...\",\"new_page\":\"...\",\"parent_id\":1}", IA_check_syn },
   };
 /******************************************************************************************************************************/
 /* IA_prompt_actions: Decrit a l'IA les actions proposables dans un contexte                                                  */
@@ -740,13 +823,14 @@ end:
     const struct IA_ACTION_DEF *def = NULL;
     for (guint index = 0; type && index < G_N_ELEMENTS(IA_ACTIONS); index++)
      { if (!strcmp ( type, IA_ACTIONS[index].name ) && (IA_ACTIONS[index].contexts & result->action_context)) def = &IA_ACTIONS[index]; }
-    const gchar *target = def ? IA_object_get_string ( object, def->target_field ) : NULL;
+    gboolean numeric_target = def && !strcmp ( def->target_field, "syn_id" );
+    const gchar *target = def && !numeric_target ? IA_object_get_string ( object, def->target_field ) : NULL;
     JsonNode *action = NULL;
          if (!object) *action_error = g_strdup ( "L'action proposée est illisible" );
     else if (!def) *action_error = g_strdup ( "L'action proposée n'est pas prise en charge sur cette page" );
-    else if (!String_is_valid_tech_id ( (gchar *)target ))
+    else if (!numeric_target && !String_is_valid_tech_id ( (gchar *)target ))
        *action_error = g_strdup ( "Les tech_id doivent contenir de 1 à 32 lettres, chiffres ou '_'" );
-    else if (result->action_tech_id && strcasecmp ( target, result->action_tech_id ))
+    else if (!numeric_target && result->action_tech_id && strcasecmp ( target, result->action_tech_id ))
        *action_error = g_strdup_printf ( "Seul l'élément ouvert (%s) est modifiable depuis cette page", result->action_tech_id );
     else if ((action = def->check ( domain, object, result->user_access_level, action_error )))
        Json_add_string ( action, "action", (gchar *)def->name );
@@ -1173,6 +1257,38 @@ end:
     return(TRUE);
   }
 
+ static gboolean IA_context_syn_list ( struct DOMAIN *domain, JsonNode *token, SoupServerMessage *msg, JsonNode *request,
+                                        struct IA_CONTEXT *ctx )
+  { (void)request;
+    JsonNode *syns = Json_create ();
+    if (!syns || !DB_Read ( domain, syns, "syns",
+                            "SELECT syn_id,parent_id,page,libelle FROM syns WHERE access_level<=%d ORDER BY page LIMIT %d",
+                            Json_get_int ( token, "access_level" ), IA_ACTION_MAX_SYN + 1 ))
+     { if (syns) Json_unref ( syns );
+       Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, NULL ); return(FALSE); }
+    JsonArray *list = Json_get_array ( syns, "syns" );
+    guint count = json_array_get_length ( list );
+    g_string_append ( ctx->context, "Synoptiques accessibles (syn_id | parent_id | page | libellé):\n" );
+    for (guint i = 0; i < count && i < IA_ACTION_MAX_SYN; i++)
+     { JsonNode *syn = json_array_get_element ( list, i );
+       g_string_append_printf ( ctx->context, "%d | %d | ", Json_get_int ( syn, "syn_id" ), Json_get_int ( syn, "parent_id" ) );
+       IA_append_field ( ctx->context, Json_get_string ( syn, "page" ) );
+       g_string_append ( ctx->context, " | " );
+       IA_append_field ( ctx->context, Json_get_string ( syn, "libelle" ) );
+       g_string_append_c ( ctx->context, '\n' );
+     }
+    if (count > IA_ACTION_MAX_SYN) g_string_append ( ctx->context, "(liste tronquée)\n" );
+    Json_unref ( syns );
+    gchar *actions = IA_prompt_actions ( IA_CTX_SYN_LIST, "Utilise les identifiants numériques de la liste. " );
+    ctx->system_prompt = g_strconcat ( IA_PROMPT_COMMON, actions, NULL );
+    g_free ( actions );
+    ctx->max_tokens = IA_MAX_TOKENS_TEXT;
+    ctx->result.action = TRUE;
+    ctx->result.action_context = IA_CTX_SYN_LIST;
+    ctx->audit_message = g_strdup ( "IA request on synoptic list" );
+    return(TRUE);
+  }
+
  static gboolean IA_context_general ( struct DOMAIN *domain, JsonNode *token, SoupServerMessage *msg, JsonNode *request,
                                       struct IA_CONTEXT *ctx )
   { (void)domain; (void)token; (void)msg; (void)request;
@@ -1285,6 +1401,7 @@ end:
     else if (type && !strcmp ( type, "dls_list" ))   prepare = IA_context_dls_list;
     else if (type && !strcmp ( type, "agent_list" )) prepare = IA_context_agents;
     else if (type && !strcmp ( type, "agent_detail" )) prepare = IA_context_agents;
+    else if (type && !strcmp ( type, "syn_list" ))   prepare = IA_context_syn_list;
     else if (type && !strcmp ( type, "general" ))    prepare = IA_context_general;
     if (!prepare) { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Unknown IA assistant context", NULL ); return; }
 

@@ -342,6 +342,56 @@ RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" 
 assert_http_status 404 "agent_detail inconnu → HTTP 404"
 
 # =============================================================================
+# TEST: contexte synoptiques et actions sans exécution
+# =============================================================================
+log_info "Test: assistant contexte et actions synoptiques"
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (1,'IA parent','TEST_IA_SYN',0);" >/dev/null
+IA_SYN=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_IA_SYN';")
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${IA_SYN},'IA fils','TEST_IA_CHILD',0);" >/dev/null
+IA_CHILD=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_IA_CHILD';")
+IA_DEST=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SYN';")
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"parent_id\":${IA_DEST}}")")
+assert_json_field "${DONE}" "action.new_parent_id" "${IA_DEST}" "syn_list valide le changement de parent"
+db_domain_query "UPDATE syns SET access_level=9 WHERE syn_id=${IA_CHILD};" >/dev/null
+SAVED_ADMIN_TOKEN="${ADMIN_TOKEN}"
+ADMIN_TOKEN=$(make_user_token)
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"parent_id\":${IA_DEST}}")")
+[[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+check $? "syn_list refuse le déplacement d'un sous-arbre inaccessible"
+ADMIN_TOKEN="${SAVED_ADMIN_TOKEN}"
+db_domain_query "UPDATE syns SET access_level=0 WHERE syn_id=${IA_CHILD};" >/dev/null
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"libelle\":\"Nouveau\"}")")
+assert_json_field "${DONE}" "action.action" "syn_set" "syn_list propose une modification"
+assert_json_field "${DONE}" "action.new_libelle" "Nouveau" "syn_list retourne le libellé proposé"
+assert_db_field syns libelle "IA parent" "La proposition ne modifie pas le synoptique" "syn_id=${IA_SYN}"
+IA_SET=$(jq -c '.action | {syn_id, libelle:.new_libelle}' <<< "${DONE}")
+db_domain_query "UPDATE syns SET page='TEST_IA_SYN_CURRENT' WHERE syn_id=${IA_SYN};" >/dev/null
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${IA_SET}")
+assert_http_status 200 "syn_set applique la commande à l'état courant"
+assert_db_field syns libelle "Nouveau" "syn_set modifie le libellé" "syn_id=${IA_SYN}"
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_delete\",\"syn_id\":${IA_SYN}}")")
+assert_json_field "${DONE}" "action.action" "syn_delete" "syn_list propose une suppression"
+[[ $(jq -r '.action | has("children_count") or has("impact_hash")' <<< "${DONE}") == false ]]
+check $? "syn_delete ne calcule pas d'aperçu des dépendances"
+assert_db_count syns 1 "La proposition ne supprime pas le synoptique" "syn_id=${IA_SYN}"
+for CASE in "{\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"parent_id\":${IA_CHILD}}" \
+            '{"action":"syn_delete","syn_id":1}' \
+            '{"action":"syn_delete","syn_id":"10001"}' \
+            '{"action":"syn_set","syn_id":99999999,"libelle":"Nouveau"}'; do
+    DONE=$(done_call "$(chat_request syn_list "MODE_JSON ${CASE}")")
+    [[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+    check $? "syn_list refuse ${CASE}"
+done
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_delete\",\"syn_id\":${IA_SYN}}")")
+IA_DELETE=$(jq -c '.action | {syn_id}' <<< "${DONE}")
+db_domain_query "DELETE FROM syns WHERE syn_id=${IA_CHILD};
+    INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${IA_SYN},'Autre fils','TEST_IA_CHILD2',0);" >/dev/null
+RESPONSE=$(api_call DELETE /syn/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${IA_DELETE}")
+assert_http_status 200 "syn_delete applique la commande aux dépendances actuelles"
+assert_db_field syns parent_id 1 "syn_delete rattache le fils au parent" "page='TEST_IA_CHILD2'"
+db_domain_query "DELETE FROM syns WHERE page='TEST_IA_CHILD2';" >/dev/null
+
+# =============================================================================
 # TEST: contexte general - ni action ni source
 # =============================================================================
 log_info "Test: POST /assistant/chat contexte general"

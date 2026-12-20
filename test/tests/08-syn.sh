@@ -113,6 +113,51 @@ RESPONSE=$(api_call POST /syn/set "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
 assert_http_status 403 "POST /syn/set readonly → HTTP 403"
 
 # =============================================================================
+# TEST: POST /syn/set - validation et atomicité
+# =============================================================================
+log_info "Test: POST /syn/set - validation transactionnelle"
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (1,'Parent IA','TEST_SET_PARENT',0);" >/dev/null
+SET_PARENT=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SET_PARENT';")
+db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${SET_PARENT},'Fils IA','TEST_SET_CHILD',0);" >/dev/null
+SET_CHILD=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SET_CHILD';")
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${SET_CHILD}}")
+assert_http_status 400 "POST /syn/set refuse un cycle"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":99999999,\"libelle\":\"Absent\"}")
+assert_http_status 404 "POST /syn/set refuse une cible inconnue"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":99999999}")
+assert_http_status 404 "POST /syn/set refuse un parent inconnu"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"libelle\":null}")
+assert_http_status 400 "POST /syn/set refuse un libellé null"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":4294967297}")
+assert_http_status 400 "POST /syn/set refuse un parent hors plage"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"mode_affichage\":1}")
+assert_http_status 400 "POST /syn/set exige un mode d'affichage booléen"
+db_domain_query "UPDATE syns SET access_level=9 WHERE syn_id=${SET_CHILD};" >/dev/null
+RESPONSE=$(api_call POST /syn/set "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${SET_CHILD}}")
+assert_http_status 404 "POST /syn/set refuse un parent inaccessible"
+RESPONSE=$(api_call POST /syn/set "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${TEST_SYN_ID}}")
+assert_http_status 403 "POST /syn/set refuse le déplacement d'un sous-arbre inaccessible"
+db_domain_query "UPDATE syns SET access_level=0 WHERE syn_id=${SET_CHILD};" >/dev/null
+RESPONSE=$(api_call POST /syn/set "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${TEST_SYN_ID}}")
+assert_http_status 200 "POST /syn/set accepte un changement de parent"
+assert_db_field syns parent_id "${TEST_SYN_ID}" "POST /syn/set met à jour le parent" "syn_id=${SET_PARENT}"
+db_domain_query "UPDATE syns SET parent_id=1 WHERE syn_id=${SET_PARENT};" >/dev/null
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"libelle\":\"Incorrect\",\"page\":\"HOME\"}")
+assert_http_status 409 "POST /syn/set refuse une page déjà utilisée"
+assert_db_field syns libelle "Parent IA" "POST /syn/set ne modifie aucun champ en cas d'erreur" "syn_id=${SET_PARENT}"
+db_domain_query "DELETE FROM syns WHERE syn_id=${SET_PARENT};" >/dev/null
+
+# =============================================================================
 # TEST: POST /syn/save - Sauvegarder l'image d'un synoptique
 # =============================================================================
 log_info "Test: POST /syn/save - sauvegarde image synoptique"

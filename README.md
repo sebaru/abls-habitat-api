@@ -62,6 +62,13 @@ dashboards and camera associations are moved to the deleted synoptic's parent.
 Child subtrees are preserved irrespective of access level. The reassignment and
 deletion run in one transaction; camera associations already present on the
 parent are not duplicated. If the commit fails, its outcome may be unknown.
+The assistant asks for confirmation before sending the deletion command. The
+operation uses the current parent and associations when the command executes.
+
+Editing a synoptic with `POST /syn/set` is transactional: the target and parent
+must be accessible, cycles and inaccessible subtrees cannot be moved, and
+multiple fields are updated together. Existing page identifiers cannot be reused.
+The assistant asks for confirmation before sending the modification command.
 
 For transactional database access, `DB_Transaction_Read` uses the same JSON
 object or named-array result format as `DB_Read`, without using the cache.
@@ -91,6 +98,7 @@ The context depends on the console page the assistant was opened from:
 | `dls_list` | none | DLS modules accessible to the user (up to 400, with page and enable state), accessible synoptic pages (up to 200) | DLS actions on any listed module |
 | `agent_list` | none | agent identifiers, classes, descriptions, servers, enable state and last known heartbeat (up to 400) | agent actions and open creation form |
 | `agent_detail` | `agent_tech_id` | the same inventory fields for the open agent | actions on this agent only |
+| `syn_list` | none | identifiers, parent identifiers, pages and labels of accessible synoptics (up to 200) | synoptic edits and deletion |
 | `general` | none | none | text only |
 
 An unknown or missing type gives 400. A `dls_editor` module that does not exist or
@@ -117,6 +125,8 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   | `agent_enable`, `agent_log_level` | `agent_tech_id`, boolean `enable` or integer `log_level` (0–7) | agent identity, class, server and requested value | `POST /agent/enable`, `/agent/log_level` |
   | `agent_delete` | `agent_tech_id` | identity, class, server and dependency counts | `DELETE /agent/delete` |
   | `agent_create` | `agent_tech_id`, `classe`, optional `server_tech_id` | validated identifier, class and server | opens the existing creation form; no API call until the user submits it |
+  | `syn_set` | `syn_id`, at least one of `libelle`, `new_page`, `parent_id` | current identity and requested changes | `POST /syn/set` |
+  | `syn_delete` | `syn_id` | identity, parent, dependency counts and fingerprint | `DELETE /syn/delete` |
 
 - A proposal that cannot be applied gives `action: null` plus `action_error`.
   This covers an action unknown or not allowed on the page, an invalid tech_id,
@@ -128,6 +138,8 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
 The model never executes anything. The console shows the source as a draft in the
 editor, and asks for confirmation before calling the regular endpoint, which
 checks permissions again.
+Synoptic deletion requires typing its page and displays the direct dependencies
+to be reattached. Reordering synoptics is not available through the assistant.
 
 Agent commands are asynchronous: an HTTP success means the request was sent,
 not that the agent reached the desired state. Deletion requires typing the agent
