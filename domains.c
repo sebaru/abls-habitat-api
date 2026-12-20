@@ -2625,11 +2625,10 @@
 /* Entrée: le domaine                                                                                                         */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- static void DOMAIN_Archiver_status_thread ( struct DOMAIN *domain )
-  { prctl(PR_SET_NAME, "W-ArchDomainSQL", 0, 0, 0 );
-
+ static gpointer DOMAIN_Archiver_status_thread ( gpointer data )
+  { struct DOMAIN *domain = data;
     JsonNode *element = Json_create();
-    if (!element) return;
+    if (!element) return(NULL);
     DB_Read ( domain, element, NULL, "SELECT * FROM domain_status" );
     gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
 
@@ -2651,7 +2650,7 @@
                  );
 
     JsonNode *arch = Json_create ();
-    if (!arch) { Json_unref(element); return; }
+    if (!arch) { Json_unref(element); return(NULL); }
 
     struct timeval tv;
     gettimeofday( &tv, NULL );                                                                   /* On prend l'heure actuelle */
@@ -2708,21 +2707,20 @@
 
     Json_unref(arch);
     Json_unref(element);
-    pthread_exit(0);
+    return(NULL);
   }
 /******************************************************************************************************************************/
-/* DOMAIN_Archive_status: Lance l'archivage du statut du domain (pthread) en parametre                                        */
+/* DOMAIN_Archive_status: Lance l'archivage du statut du domain en parametre                                                  */
 /* Entrée: le gtree                                                                                                           */
 /* Sortie: false si probleme                                                                                                  */
 /******************************************************************************************************************************/
  gboolean DOMAIN_Archiver_status ( gpointer key, gpointer value, gpointer data )
-  { pthread_t TID;
-    struct DOMAIN *domain = value;
+  { struct DOMAIN *domain = value;
 
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
-    if ( pthread_create( &TID, NULL, (void *)DOMAIN_Archiver_status_thread, domain ) )
-     { Info ( __func__, "domain", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
+    if (!Run_thread_detached ( "W-ArchDomainSQL", DOMAIN_Archiver_status_thread, domain ))
+     { Info ( __func__, "domain", domain->uuid, LOG_ERR, "Unable to start domain status archive thread" ); }
     return(FALSE); /* False = on continue */
   }
 /******************************************************************************************************************************/
