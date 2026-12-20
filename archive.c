@@ -115,12 +115,14 @@
 /* Entrées: les info thread                                                                                                   */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
- static void ARCHIVE_REBUILD_thread ( struct ARCHIVE_REBUILD_THREAD_INFO *thread_info )
-  { if (!thread_info) return;
+ static gpointer ARCHIVE_REBUILD_thread ( gpointer data )
+  { struct ARCHIVE_REBUILD_THREAD_INFO *thread_info = data;
+    if (!thread_info) return(NULL);
     gchar *partition = Normaliser_chaine ( thread_info->partition );
     DB_Arch_Write ( thread_info->domain, "ALTER TABLE histo_bit REBUILD PARTITION %s;", partition );
     g_free( partition );
     g_free(thread_info);                                                                  /* Libération des données du thread */
+    return(NULL);
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_REBUILD_request_post: Change la configuration de l'archivage                                                       */
@@ -141,11 +143,10 @@
     thread_info->domain = domain;
     g_snprintf ( thread_info->partition, sizeof(thread_info->partition), "%s", partname_src );
 
-    pthread_t TID;
-    if ( pthread_create( &TID, NULL, (void *)ARCHIVE_REBUILD_thread, thread_info ) )
-     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading DB_Cleanup: %s", strerror(errno) );
+    if (!Run_thread_detached ( "W-ArchRebuild", ARCHIVE_REBUILD_thread, thread_info ))
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Unable to start archive rebuild thread" );
        g_free(thread_info); /* Si erreur */
-       Http_Send_json_response ( msg, FALSE, "Pthread Error", NULL );
+       Http_Send_json_response ( msg, FALSE, "Thread Error", NULL );
      }
     else
      { Audit_log ( domain, token, "ARCHIVE", "Archive rebuild requested for partition %s", partname_src );
@@ -214,18 +215,19 @@
 /* Entrée: le gtree                                                                                                           */
 /* Sortie: false si probleme                                                                                                  */
 /******************************************************************************************************************************/
- static void ARCHIVE_Move_hot_to_cold ( struct DOMAIN *domain )
-  { gchar src_partname[16], dst_tablename[16];
+ static gpointer ARCHIVE_Move_hot_to_cold ( gpointer data )
+  { struct DOMAIN *domain = data;
+    gchar src_partname[16], dst_tablename[16];
     struct tm oldest;
     gchar *domain_uuid  = Json_get_string ( domain->config, "domain_uuid" );
     gint cold_retention = Json_get_int ( domain->config, "archive_cold_retention" );
-    if (!cold_retention) { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Cold Retention is disabled." ); return; }
+    if (!cold_retention) { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Cold Retention is disabled." ); return(NULL); }
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
     if (hot_retention<1) hot_retention = 1;
     Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
     Get_previous_time ( &oldest, hot_retention+1 );
     JsonNode *RootNode = Json_create ();
-    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return; }
+    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return(NULL); }
     DB_Arch_Read ( domain, 0, RootNode, "partitions",                         /* Recherche des partitions chaudes à supprimer */
                    "SELECT CAST(SUBSTRING(PARTITION_NAME, 3, 4) AS UNSIGNED) AS annee, "
                    "       CAST(SUBSTRING(PARTITION_NAME, 7, 2) AS UNSIGNED) AS mois "
@@ -259,6 +261,7 @@
      }
     g_list_free(Parts);
     Json_unref ( RootNode );
+    return(NULL);
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_HOT_TO_COLD_request_post: Pousse les archives hots vers cold                                                       */
@@ -269,9 +272,11 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    pthread_t TID;
-    if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Move_hot_to_cold, domain ) )
-     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
+    if (!Run_thread_detached ( "W-ArchMove", ARCHIVE_Move_hot_to_cold, domain ))
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Unable to start hot-to-cold archive thread" );
+       Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Thread Error", NULL );
+       return;
+     }
     else
      { Audit_log ( domain, token, "ARCHIVE", "Archive data are moving from hot to cold storage" ); }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, NULL );
@@ -281,8 +286,9 @@
 /* Entrée: le domaine                                                                                                         */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- static void ARCHIVE_Delete_old_cold ( struct DOMAIN *domain )
-  { struct tm prev;
+ static gpointer ARCHIVE_Delete_old_cold ( gpointer data )
+  { struct DOMAIN *domain = data;
+    struct tm prev;
     gchar *domain_uuid  = Json_get_string ( domain->config, "domain_uuid" );
     gint cold_retention = Json_get_int ( domain->config, "archive_cold_retention" );
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
@@ -290,7 +296,7 @@
     Info ( __func__, "archive", domain->uuid, LOG_NOTICE, "Starting with hot=%d months, cold=%d years", hot_retention, cold_retention );
     Get_previous_time ( &prev, hot_retention + cold_retention*12 );                              /* Conversion: mois -> année */
     JsonNode *RootNode = Json_create ();
-    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return; }
+    if (!RootNode) { Info ( __func__, "archive", domain->uuid, LOG_ALERT, "Memory Error when deleting old cold tables" ); return(NULL); }
     DB_Arch_Read ( domain, 0, RootNode, "tables",                                         /* Recherche des tables a supprimer */
                    "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
                    "WHERE TABLE_SCHEMA='%s' AND TABLE_NAME LIKE 'histo_bit_%%' "
@@ -310,6 +316,7 @@
      }
     g_list_free(Tables);
     Json_unref ( RootNode );
+    return(NULL);
   }
 /******************************************************************************************************************************/
 /* ARCHIVE_DELETE_COLD_request_delete: DROP les archives froides                                                              */
@@ -320,18 +327,21 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    pthread_t TID;
-    if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Delete_old_cold, domain ) )
-     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
+    if (!Run_thread_detached ( "W-ArchDelete", ARCHIVE_Delete_old_cold, domain ))
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Unable to start cold archive deletion thread" );
+       Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Thread Error", NULL );
+       return;
+     }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, NULL, NULL );
   }
 /******************************************************************************************************************************/
-/* ARCHIVE_Daily_update: Lance le menage (pthread) dans les archives du domaine en parametre issu du g_tree                   */
+/* ARCHIVE_Daily_update: Lance le menage dans les archives du domaine en parametre issu du g_tree                             */
 /* Entrée: le gtree                                                                                                           */
 /* Sortie: false si probleme                                                                                                  */
 /******************************************************************************************************************************/
- static void ARCHIVE_Daily_update_thread ( struct DOMAIN *domain )
-  { gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
+ static gpointer ARCHIVE_Daily_update_thread ( gpointer data )
+  { struct DOMAIN *domain = data;
+    gchar *domain_uuid = Json_get_string ( domain->config, "domain_uuid" );
 
     gint hot_retention  = Json_get_int ( domain->config, "archive_hot_retention" );
     if (hot_retention<1) hot_retention = 1;
@@ -378,20 +388,20 @@
         }
        Json_unref ( RootNode );
      }
+    return(NULL);
   }
 /******************************************************************************************************************************/
-/* DOMAIN_Archive_status: Lance l'archivage du statut du domain (pthread) en parametre                                        */
+/* ARCHIVE_Daily_update: Lance la maintenance des archives du domaine                                                         */
 /* Entrée: le gtree                                                                                                           */
 /* Sortie: false si probleme                                                                                                  */
 /******************************************************************************************************************************/
  gboolean ARCHIVE_Daily_update ( gpointer key, gpointer value, gpointer data )
-  { pthread_t TID;
-    struct DOMAIN *domain = value;
+  { struct DOMAIN *domain = value;
 
     if(!strcasecmp ( key, "master" )) return(FALSE);                                    /* Pas d'archive sur le domain master */
 
-    if ( pthread_create( &TID, NULL, (void *)ARCHIVE_Daily_update_thread, domain ) )
-     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Error while pthreading: %s", strerror(errno) ); }
+    if (!Run_thread_detached ( "W-ArchDaily", ARCHIVE_Daily_update_thread, domain ))
+     { Info ( __func__, "archive", domain->uuid, LOG_ERR, "Unable to start daily archive maintenance thread" ); }
     return(FALSE); /* False = on continue */
   }
 /******************************************************************************************************************************/
