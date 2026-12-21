@@ -120,7 +120,7 @@ The context depends on the console page the assistant was opened from:
 | `dls_list` | none | DLS modules accessible to the user (up to 400, with page and enable state), accessible synoptic pages (up to 200) | DLS actions on any listed module |
 | `agent_list` | none | agent identifiers, classes, descriptions, servers, enable state and last known heartbeat (up to 400) | agent actions and open creation form |
 | `agent_detail` | `agent_tech_id` | the same inventory fields for the open agent | actions on this agent only |
-| `syn_list` | none | identifiers, parent identifiers, pages and labels of accessible synoptics (up to 200) | synoptic edits and deletion |
+| `syn_list` | none | identifiers, parent identifiers, pages and labels of accessible synoptics (up to 200) | open creation form, synoptic edits and deletion |
 | `general` | none | none | text only |
 
 An unknown or missing type gives 400. A `dls_editor` module that does not exist or
@@ -147,6 +147,7 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   | `agent_enable`, `agent_log_level` | `agent_tech_id`, boolean `enable` or integer `log_level` (0–7) | agent identity, class, server and requested value | `POST /agent/enable`, `/agent/log_level` |
   | `agent_delete` | `agent_tech_id` | identity, class, server and dependency counts | `DELETE /agent/delete` |
   | `agent_create` | `agent_tech_id`, `classe`, optional `server_tech_id` | validated identifier, class and server | opens the existing creation form; no API call until the user submits it |
+  | `syn_create` | `parent_id`, `libelle`, `page` | accessible `parent_id`, `parent_page`, validated `libelle` and unique `page` | opens the existing creation form; submission calls `POST /syn/set` |
   | `syn_set` | `syn_id`, at least one of `libelle`, `new_page`, `parent_id` | current identity and requested changes | `POST /syn/set` |
   | `syn_delete` | `syn_id` | identity and parent | `DELETE /syn/delete` |
 
@@ -160,6 +161,12 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
 The model never executes anything. The console shows the source as a draft in the
 editor, and asks for confirmation before calling the regular endpoint, which
 checks permissions again.
+Synoptics can be created empty, without any DLS module. Creation proposals require
+an accessible parent, a nonempty label (up to 128 characters), and a unique page
+of 1–32 ASCII letters, digits or underscores. The console prefills the existing
+form; the user reviews the page, access level and other settings before submitting.
+No synoptic or DLS is created merely by proposing or opening the form. From the
+general context, the assistant directs synoptic requests to the synoptic list.
 Synoptic deletion requires typing its page and warns that directly attached
 items will be reattached to the current parent. Reordering synoptics is not
 available through the assistant.

@@ -70,6 +70,14 @@ class H(BaseHTTPRequestHandler):
             elif "MODE_AGENT_CONTEXT" in prompt:
                 context = "\n".join(m["content"] for m in body["messages"][:-1])
                 self.chunk("safe" if "TEST_PHIDGET" in context and "SENTINEL_PASSWORD_9821" not in context else "unsafe", "stop")
+            elif "MODE_SYN_CONTEXT" in prompt:
+                system = body["messages"][0]["content"]
+                self.chunk("supported" if '"action":"syn_create"' in system and
+                           "sans aucun module D.L.S associé" in system else "missing", "stop")
+            elif "MODE_GENERAL_SYN" in prompt:
+                system = body["messages"][0]["content"]
+                self.chunk("redirect" if "liste des synoptiques" in system and
+                           "sans aucun module D.L.S associé" in system and '"action":"syn_create"' not in system else "missing", "stop")
             elif "MODE_LOOSE" in prompt:
                 self.chunk("Voici le module corrigé :\n  ```DLS \n/* module corrige, assez long pour etre complet */\n  ```\nFin.", "stop")
             elif "MODE_UNTAGGED" in prompt:
@@ -350,11 +358,52 @@ IA_SYN=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_IA_SYN';")
 db_domain_query "INSERT INTO syns (parent_id,libelle,page,access_level) VALUES (${IA_SYN},'IA fils','TEST_IA_CHILD',0);" >/dev/null
 IA_CHILD=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_IA_CHILD';")
 IA_DEST=$(db_domain_query "SELECT syn_id FROM syns WHERE page='TEST_SYN';")
+DONE=$(done_call "$(chat_request syn_list MODE_SYN_CONTEXT)")
+assert_json_field "${DONE}" "reply" "supported" "syn_list transmet la création sans prérequis DLS au fournisseur"
+DONE=$(done_call "$(chat_request general MODE_GENERAL_SYN)")
+assert_json_field "${DONE}" "reply" "redirect" "Le contexte général oriente vers les synoptiques sans imposer de DLS"
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Onduleur OZOFW1\",\"page\":\"ONDULEUR_OZOFW1\"}")")
+assert_json_field "${DONE}" "action.action" "syn_create" "syn_list propose la création d'un synoptique"
+assert_json_field "${DONE}" "action.parent_id" "${IA_DEST}" "syn_create résout le parent accessible"
+assert_json_field "${DONE}" "action.parent_page" "TEST_SYN" "syn_create retourne la page du parent vérifié"
+assert_json_field "${DONE}" "action.libelle" "Onduleur OZOFW1" "syn_create conserve le libellé demandé"
+assert_db_count syns 0 "La proposition ne crée pas de synoptique" "page='ONDULEUR_OZOFW1'"
+IA_CREATE=$(jq -c '.action | {parent_id,libelle,page,access_level:0,image:"syn_maison.png"}' <<< "${DONE}")
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${IA_CREATE}")
+assert_http_status 200 "Le formulaire peut créer le synoptique proposé sans DLS"
+assert_db_count syns 1 "Le synoptique proposé est créé" "page='ONDULEUR_OZOFW1' AND parent_id=${IA_DEST}"
+assert_db_count dls 0 "La création ne crée aucun DLS associé" "syn_id=(SELECT syn_id FROM syns WHERE page='ONDULEUR_OZOFW1')"
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON $(jq -cn --argjson parent "${IA_DEST}" \
+    '{action:"syn_create",parent_id:$parent,libelle:("é"*128),page:("x"*32)}')")")
+[[ $(jq -r '.action.libelle | length' <<< "${DONE}") == 128 && $(jq -r '.action.page | length' <<< "${DONE}") == 32 ]]
+check $? "syn_create accepte les limites de 128 caractères UTF-8 et 32 caractères de page"
+for CASE in "$(jq -cn --argjson parent "${IA_DEST}" '{action:"syn_create",parent_id:$parent,libelle:"",page:"NEW_SYN"}')" \
+            "$(jq -cn --argjson parent "${IA_DEST}" '{action:"syn_create",parent_id:$parent,libelle:("x"*129),page:"NEW_SYN"}')" \
+            "$(jq -cn --argjson parent "${IA_DEST}" '{action:"syn_create",parent_id:$parent,libelle:"Test",page:("x"*33)}')" \
+            "{\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Test\",\"page\":\"test_syn\"}" \
+            "{\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Test\",\"page\":\"bad page\"}" \
+            "{\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Test\",\"page\":\"bad'page\"}" \
+            "{\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Test\",\"page\":42}" \
+            '{"action":"syn_create","parent_id":"1","libelle":"Test","page":"NEW_SYN"}' \
+            '{"action":"syn_create","parent_id":0,"libelle":"Test","page":"NEW_SYN"}' \
+            '{"action":"syn_create","parent_id":99999999,"libelle":"Test","page":"NEW_SYN"}' \
+            '{"action":"syn_create","libelle":"Test","page":"NEW_SYN"}'; do
+    DONE=$(done_call "$(chat_request syn_list "MODE_JSON ${CASE}")")
+    [[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+    check $? "syn_create refuse ${CASE}"
+done
+DONE=$(done_call "$(chat_request dls_list "MODE_JSON {\"action\":\"syn_create\",\"parent_id\":${IA_DEST},\"libelle\":\"Test\",\"page\":\"NEW_SYN\"}")")
+[[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+check $? "syn_create reste limité à la liste des synoptiques"
+db_domain_query "DELETE FROM syns WHERE page='ONDULEUR_OZOFW1';" >/dev/null
 DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"parent_id\":${IA_DEST}}")")
 assert_json_field "${DONE}" "action.new_parent_id" "${IA_DEST}" "syn_list valide le changement de parent"
 db_domain_query "UPDATE syns SET access_level=9 WHERE syn_id=${IA_CHILD};" >/dev/null
 SAVED_ADMIN_TOKEN="${ADMIN_TOKEN}"
 ADMIN_TOKEN=$(make_user_token)
+DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_create\",\"parent_id\":${IA_CHILD},\"libelle\":\"Test\",\"page\":\"NEW_SYN\"}")")
+[[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
+check $? "syn_create refuse un parent inaccessible"
 DONE=$(done_call "$(chat_request syn_list "MODE_JSON {\"action\":\"syn_set\",\"syn_id\":${IA_SYN},\"parent_id\":${IA_DEST}}")")
 [[ $(jq -r '.action' <<< "${DONE}") == null && -n $(jq -r '.action_error // empty' <<< "${DONE}") ]]
 check $? "syn_list refuse le déplacement d'un sous-arbre inaccessible"
