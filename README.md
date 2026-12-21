@@ -135,7 +135,7 @@ The final `done` event always carries `reply`, `sourcecode` and `action`:
   removed from `reply`.
 - `action` is `null` when the model proposes nothing. Otherwise it is a validated
   action, completed from the database. Actions are declared in the `IA_ACTIONS`
-  table in `ia.c`, which also builds the prompt for each context:
+  table in `ia_actions.c`, which also describes the allowed actions to the model:
 
   | `action` | Proposal | Returned fields | Endpoint called by the console |
   |---|---|---|---|
@@ -179,6 +179,38 @@ the assistant. Mappings and references may remain after deletion. Creation
 requires the user to verify the server and complete the form. Do not enter
 passwords, tokens or other secrets in assistant messages; enter them only in
 the creation form. Agent context queries do not include configuration secrets.
+
+### Internal modules
+
+The assistant remains part of the API executable, with unchanged HTTP and SSE
+contracts. Its implementation is split by responsibility:
+
+| Module | Responsibility |
+|---|---|
+| `ia.c` | HTTP handlers, request validation, Ollama reservation, audit, source extraction and final response |
+| `ia_context.c` | Accessible domain data, page-specific prompts and allowed result capabilities |
+| `ia_actions.c` | Single action catalogue, action prompts, proposal extraction and database validation; no action execution |
+| `ia_provider.c` | Provider configuration, OpenAI-compatible request bodies, HTTP transport, streamed deltas and provider errors |
+| `ia_stream.c` | Opaque client SSE stream, reference counting, pings, disconnect/shutdown cancellation and JSON-to-SSE state |
+
+`Include/Ia_internal.h` contains only the shared internal contracts. The existing
+public handler and model-validation declarations are unchanged. Helpers used by
+one module remain private.
+
+Provider completion calls back into the orchestration synchronously, before
+`IA_CHAT_stream` returns; the callback's text and user data are borrowed. Only
+the orchestration interprets the full answer as DLS source or a business action.
+The provider reads no business tables.
+
+`IA_stream_new` retains the client message. The producer calls `IA_stream_close`
+after its final event or error; queued flushes and the ping timer retain their
+own references until their callbacks finish. The stream's cancellable is
+borrowed and must not be used after closing the producer. Context-owned fields
+are released through `IA_context_clear`, including after preparation failure.
+
+The console still confirms changes and calls the usual business endpoints.
+Adding an action means updating `IA_ACTIONS` and its validator in `ia_actions.c`,
+then the matching console renderer; it does not require changing the transport.
 
 `POST /dls/rename`, `POST /dls/enable` and `POST /dls/restart` return 404 when the
 module does not exist, and 403 when its synoptic's access level is higher than the

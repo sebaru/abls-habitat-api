@@ -97,6 +97,10 @@ add_executable(abls-habitat-api
   imsg.c
   sms.c
   ia.c
+  ia_actions.c
+  ia_context.c
+  ia_provider.c
+  ia_stream.c
   voice.c
   dls.c
   dls_package.c

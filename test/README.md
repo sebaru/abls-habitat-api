@@ -48,6 +48,7 @@ Le dossier [tests/](tests/) contient une suite Bash par catégorie. Les catégor
 | [tests/21-misc.sh](tests/21-misc.sh) | Divers |
 | [tests/22-run-agent.sh](tests/22-run-agent.sh) | Endpoints `/run/*` (Agent HMAC) |
 | [tests/23-dls-compil-pool.sh](tests/23-dls-compil-pool.sh) | Pool de compilation DLS, filtres et concurrence |
+| [tests/25-ia-ollama.sh](tests/25-ia-ollama.sh) | Assistant IA : contextes, actions, SSE, erreurs avant/après le flux, annulation et verrou Ollama |
 | [tests/26-database-cleanup.sh](tests/26-database-cleanup.sh) | Cycle de vie du nettoyage SQL détaché |
 
 Les scripts partagent [lib/test-utils.sh](lib/test-utils.sh), tandis que [run-all-tests.sh](run-all-tests.sh) orchestre l’exécution de tous les fichiers `tests/*.sh` et écrit les rapports dans [results/](results/).

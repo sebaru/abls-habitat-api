@@ -47,6 +47,14 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         prompt = body["messages"][-1]["content"]
+        if prompt == "MODE_HTTP_ERROR":
+            payload = json.dumps({"error": {"message": "simulated rejection"}}).encode()
+            self.send_response(429)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -58,7 +66,13 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.flush()
             if "MODE_SLOW" in prompt:
                 time.sleep(12)
-            if prompt.startswith("MODE_JSON "):
+            if prompt == "MODE_STREAM_ERROR":
+                self.chunk("Début de réponse.")
+                self.wfile.write(b'data: {"error":{"message":"simulated stream failure"}}\n\n')
+                self.wfile.flush()
+            elif prompt == "MODE_TRUNCATED":
+                self.chunk("Réponse partielle.", "length")
+            elif prompt.startswith("MODE_JSON "):
                 self.chunk("Je propose une action.\n```abls-action\n" + prompt[len("MODE_JSON "):] + "\n```\n", "stop")
             elif prompt.startswith("MODE_ACTION "):
                 _, action, old, new = prompt.split()
@@ -221,6 +235,25 @@ for _ in $(seq 1 30); do [[ -f "${TMP_DIR}/cancelled" ]] && break; sleep 1; done
 sleep 1
 BODY=$(stream_call "${TMP_DIR}/h5" 30 "${CHAT_REQUEST}")
 assert_json_field "$(done_event "${BODY}")" "reply" "Module de test." "POST /assistant/chat verrou libéré après annulation"
+
+# =============================================================================
+# TEST: erreurs avant et après le début du SSE, puis finalisation d'une réponse tronquée
+# =============================================================================
+log_info "Test: POST /assistant/chat contrats d'erreur et finalisation"
+RESPONSE=$(api_call POST /assistant/chat "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "$(chat_request general MODE_HTTP_ERROR)")
+assert_http_status 429 "Erreur fournisseur avant SSE → HTTP 429"
+assert_json_field "${RESPONSE}" "api_error" "IA provider rate limit reached (ollama HTTP 429: simulated rejection)" \
+    "Erreur fournisseur avant SSE → réponse JSON détaillée"
+BODY=$(stream_call "${TMP_DIR}/h-error" 30 "$(chat_request general MODE_STREAM_ERROR)")
+grep -q '^event: delta$' <<< "${BODY}"; check $? "Un delta précède l'erreur en cours de flux"
+ERROR_EVENT=$(sed -n '/^event: error$/{n;s/^data: //p}' <<< "${BODY}")
+assert_json_field "${ERROR_EVENT}" "api_status" "502" "Erreur après un delta → événement SSE error"
+assert_json_field "${ERROR_EVENT}" "api_error" "IA provider request failed (ollama: simulated stream failure)" \
+    "L'erreur SSE conserve les détails du fournisseur"
+[[ -z $(done_event "${BODY}") ]]; check $? "Une erreur SSE n'est pas suivie d'un événement done"
+DONE=$(done_call "$(chat_request general MODE_TRUNCATED)")
+[[ $(jq -r '.reply' <<< "${DONE}") == *'Réponse partielle.'* && $(jq -r '.reply' <<< "${DONE}") == *'Réponse tronquée'* ]]
+check $? "Le verrou est libéré après erreur et la réponse tronquée est signalée"
 
 # =============================================================================
 # TEST: contexte dls_list - action proposée et validée, jamais exécutée
