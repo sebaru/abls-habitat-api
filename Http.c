@@ -990,7 +990,7 @@ end:
     Json_add_string ( Global.config, "ollama_url",        "http://localhost:11434/v1/chat/completions" );
     Json_add_int    ( Global.config, "http_pool_thread_nbr", 2*g_get_num_processors() );
     Json_add_int    ( Global.config, "http_pool_queue_max", 256 );
-    Json_add_int    ( Global.config, "dls_compil_pool_thread_nbr", g_get_num_processors() );
+    Json_add_int    ( Global.config, "dls_compil_pool_thread_nbr", 2*g_get_num_processors() );
     Json_add_string ( Global.config, "memcached_options", "" );
     Json_add_int    ( Global.config, "memcached_pool_min", Json_get_int ( Global.config, "http_pool_thread_nbr" ) + 4 );
     Json_add_int    ( Global.config, "memcached_pool_max", Json_get_int ( Global.config, "http_pool_thread_nbr" ) + 16 );
