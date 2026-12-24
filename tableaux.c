@@ -199,7 +199,6 @@
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_map_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))        return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "color" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "methode" ))        return;
@@ -249,7 +248,6 @@
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))    return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     gint tableau_id = Json_get_int ( request, "tableau_id" );

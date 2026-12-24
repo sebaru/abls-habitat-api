@@ -233,7 +233,6 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id")) return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
@@ -262,7 +261,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id")) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -284,7 +283,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id")) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -306,7 +305,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id")) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -328,7 +327,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id")) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -350,7 +349,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id")) return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)

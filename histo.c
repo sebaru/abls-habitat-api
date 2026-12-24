@@ -39,7 +39,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id")) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id")) return;
 
     gchar *tech_id = Normaliser_chaine ( Json_get_string ( request, "tech_id" ) );
     gchar *name    = Normaliser_chaine ( Json_get_string ( token, "given_name" ) );

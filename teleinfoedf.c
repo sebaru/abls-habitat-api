@@ -65,7 +65,7 @@
  void TELEINFOEDF_GET_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param )
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id" )) return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
     gchar *agent_tech_id = Normaliser_chaine ( Json_get_string ( url_param, "agent_tech_id" ) );
     if (!agent_tech_id) { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Normalize error for agent_tech_id", NULL ); return; }
 
@@ -97,7 +97,6 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "port" ))           return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "standard" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
@@ -195,7 +194,6 @@ finish_add:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "port" ))           return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "standard" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;

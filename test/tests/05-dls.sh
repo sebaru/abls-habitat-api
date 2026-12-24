@@ -573,11 +573,30 @@ log_info "Test: POST /dls/rename - renommage du tech_id"
 # Créer un DLS temporaire pour le test de rename
 db_domain_query "INSERT IGNORE INTO dls (tech_id, syn_id, name, shortname, enable) VALUES ('TEST_RENAME_SRC', 1, 'DLS Rename Source', 'RenSrc', 0);" >/dev/null 2>&1 || true
 
+RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"new_tech_id":"TEST_RENAME_DST"}')
+assert_http_status 400 "DLS rename rejects a missing old_tech_id"
+RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"old_tech_id":"TEST_RENAME_SRC"}')
+assert_http_status 400 "DLS rename rejects a missing new_tech_id"
+RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"old_tech_id":"SYS","new_tech_id":"TEST_RENAME_DST"}')
+assert_http_status 403 "DLS rename still rejects SYS"
+RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"old_tech_id":"SYS","new_tech_id":"BAD-DLS"}')
+assert_http_status 400 "DLS rename validates new_tech_id before rejecting SYS"
+
 for INVALID_TECH_ID in "${INVALID_TECH_IDS[@]}"; do
     PAYLOAD=$(jq -cn --argjson new_tech_id "${INVALID_TECH_ID}" \
         '{old_tech_id:"TEST_RENAME_SRC",new_tech_id:$new_tech_id}')
     RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
     assert_http_status 400 "DLS rename rejects new_tech_id=${INVALID_TECH_ID}"
+    assert_db_count dls 1 "Invalid rename preserves original tech_id" "BINARY tech_id='TEST_RENAME_SRC'"
+
+    PAYLOAD=$(jq -cn --argjson old_tech_id "${INVALID_TECH_ID}" \
+        '{old_tech_id:$old_tech_id,new_tech_id:"TEST_RENAME_DST"}')
+    RESPONSE=$(api_call POST /dls/rename "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
+    assert_http_status 400 "DLS rename rejects old_tech_id=${INVALID_TECH_ID}"
     assert_db_count dls 1 "Invalid rename preserves original tech_id" "BINARY tech_id='TEST_RENAME_SRC'"
 done
 

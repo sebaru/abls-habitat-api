@@ -98,10 +98,8 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))         return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
@@ -147,10 +145,8 @@
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))        return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 

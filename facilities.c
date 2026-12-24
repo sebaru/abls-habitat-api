@@ -66,7 +66,6 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id" )) return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
 
     gchar *agent_tech_id = Json_get_string ( url_param, "agent_tech_id" );

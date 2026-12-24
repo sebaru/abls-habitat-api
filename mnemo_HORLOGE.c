@@ -106,7 +106,7 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_HORLOGE_ADD_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
+  { if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "libelle" ))  return;
     gchar *tech_id  = Json_get_string ( request, "tech_id" );
@@ -122,7 +122,7 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_HORLOGE_DEL_TICK_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
+  {
     if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
@@ -140,7 +140,7 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_HORLOGE_ADD_TICK_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
+  {
     if (Http_fail_if_has_not ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "heure" ))           return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "minute" ))          return;

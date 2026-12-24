@@ -62,7 +62,6 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid"   ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "language"      ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "device"        ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description"   ))  return;
@@ -166,7 +165,6 @@ finish_add:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid"   ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "language"      ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "device"        ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description"   ))  return;
@@ -397,7 +395,7 @@ end:
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
     gboolean by_zone = Json_has_member ( url_param, "audio_zone_name" );     /* Sinon, filtrage sur l'agent (page /io/audio) */
-    if (!by_zone && Http_fail_if_has_not ( domain, path, msg, url_param, "agent_tech_id" )) return;
+    if (!by_zone && Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "agent_tech_id" )) return;
 
     if (by_zone) audio_zone_name = Normaliser_chaine ( Json_get_string ( url_param, "audio_zone_name" ) );
     else         agent_tech_id   = Normaliser_chaine ( Json_get_string ( url_param, "agent_tech_id" ) );
@@ -434,7 +432,7 @@ end:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id"  ))  return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id"  ))  return;
 
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string( request, "audio_zone_name" ) );
     gchar *agent_tech_id   = Normaliser_chaine ( Json_get_string( request, "agent_tech_id" ) );

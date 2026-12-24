@@ -164,7 +164,6 @@
  void SYNOPTIQUE_CLIC_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   {
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
@@ -204,7 +203,6 @@
  void SYNOPTIQUE_SET_CADRAN_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   {
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))  return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "valeur" ))   return;
 
