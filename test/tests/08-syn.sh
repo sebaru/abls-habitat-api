@@ -136,6 +136,9 @@ RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":${SET_PARENT},\"parent_id\":4294967297}")
 assert_http_status 400 "POST /syn/set refuse un parent hors plage"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"mode_affichage\":true}")
+assert_http_status 200 "POST /syn/set accepte un mode d'affichage booléen"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":${SET_PARENT},\"mode_affichage\":1}")
 assert_http_status 400 "POST /syn/set exige un mode d'affichage booléen"
 db_domain_query "UPDATE syns SET access_level=9 WHERE syn_id=${SET_CHILD};" >/dev/null
@@ -185,6 +188,9 @@ if [[ "${LAST_HTTP_CODE}" == "200" || "${LAST_HTTP_CODE}" == "400" || "${LAST_HT
 else
     _test_fail "POST /syn/clic" "code HTTP inattendu: ${LAST_HTTP_CODE}"
 fi
+RESPONSE=$(api_call POST /syn/clic "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"tech_id\":\"TEST_DLS\",\"acronyme\":\"TEST_VISUEL\",\"long\":\"true\"}")
+assert_http_status 400 "POST /syn/clic refuse un long non booléen"
 
 # =============================================================================
 # TEST: POST /syn/ack - Acquittement alarme depuis synoptique

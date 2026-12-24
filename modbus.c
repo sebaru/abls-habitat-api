@@ -434,7 +434,7 @@ finish_set:
     if (Http_fail_if_has_not ( domain, path, msg, request, "modbus_di_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "flip" ))         return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "flip" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "borne" ))        return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "ed" ))           return;
 

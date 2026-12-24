@@ -107,7 +107,7 @@ fi
 log_info "Test: POST /camera/add avec un nom existant → erreur"
 CAMERA_DUPLICATES_BEFORE=$(db_domain_query "SELECT COUNT(*) FROM cameras WHERE name='Camera-Test-01';")
 api_call_capture POST /camera/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"name":"Camera-Test-01","url":"rtsp://192.168.1.99:554/duplicate","access_level":0,"enable":1}'
+    '{"name":"Camera-Test-01","url":"rtsp://192.168.1.99:554/duplicate","access_level":0,"enable":true}'
 CAMERA_DUPLICATES_AFTER=$(db_domain_query "SELECT COUNT(*) FROM cameras WHERE name='Camera-Test-01';")
 _test_start
 if [[ "${LAST_HTTP_CODE}" == "500" && "${CAMERA_DUPLICATES_BEFORE}" == "1" && "${CAMERA_DUPLICATES_AFTER}" == "1" ]]; then
@@ -178,7 +178,7 @@ assert_http_status 405 "PUT /ping refusé (HTTP 405)"
 log_info "Test: POST /camera/add avec nom en doublon → erreur"
 # Camera-Test-01 est déjà dans les fixtures
 api_call_capture POST /camera/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"name":"Camera-Test-01","url":"rtsp://192.168.1.99:554/stream","access_level":0,"enable":1}'
+    '{"name":"Camera-Test-01","url":"rtsp://192.168.1.99:554/stream","access_level":0,"enable":true}'
 COUNT_AFTER=$(db_domain_query "SELECT COUNT(*) FROM cameras WHERE name='Camera-Test-01';")
 _test_start
 if [[ "${LAST_HTTP_CODE}" == "500" && "${COUNT_AFTER}" == "1" ]]; then

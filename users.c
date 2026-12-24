@@ -133,6 +133,12 @@ end_user:
     if (!Http_is_authorized ( domain, token, path, msg, 2 )) return;
     Http_print_request ( domain, token, path );
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "user_uuid")) return;
+    if (Json_has_member ( request, "enable" ) &&
+        Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
+    if (Json_has_member ( request, "can_send_txt_cde" ) &&
+        Http_fail_if_invalid_bool ( domain, path, msg, request, "can_send_txt_cde" )) return;
+    if (Json_has_member ( request, "wanna_be_notified" ) &&
+        Http_fail_if_invalid_bool ( domain, path, msg, request, "wanna_be_notified" )) return;
 
     struct DOMAIN *master  = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );

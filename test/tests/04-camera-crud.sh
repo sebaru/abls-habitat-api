@@ -80,7 +80,7 @@ log_info "Test: POST /camera/add - admin"
 CAMERAS_BEFORE=$(db_domain_query "SELECT COUNT(*) FROM cameras;")
 
 RESPONSE=$(api_call POST /camera/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"name":"Camera-Ajoutee-Test","url":"rtsp://10.0.0.99:554/test","access_level":6,"enable":1}')
+    '{"name":"Camera-Ajoutee-Test","url":"rtsp://10.0.0.99:554/test","access_level":6,"enable":true}')
 
 assert_http_status 200 "POST /camera/add → HTTP 200"
 
@@ -123,7 +123,7 @@ log_info "Test: POST /camera/add - user level 6 (accès insuffisant)"
 CAMERAS_BEFORE_UNAUTH=$(db_domain_query "SELECT COUNT(*) FROM cameras;")
 
 RESPONSE=$(api_call POST /camera/add "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"name":"Camera-Non-Autorisee","url":"rtsp://10.0.0.100/noauth","access_level":0,"enable":1}')
+    '{"name":"Camera-Non-Autorisee","url":"rtsp://10.0.0.100/noauth","access_level":0,"enable":true}')
 
 assert_http_status 403 "POST /camera/add level 6 → HTTP 403"
 
@@ -164,12 +164,19 @@ if [[ -n "${NEW_CAM_ID}" ]]; then
     # Désactivation
     log_info "Test: POST /camera/set - désactivation (enable=0)"
     RESPONSE=$(api_call POST /camera/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-        "{\"camera_id\":${NEW_CAM_ID},\"enable\":0}")
+        "{\"camera_id\":${NEW_CAM_ID},\"enable\":false}")
 
     assert_http_status 200 "POST /camera/set (enable=0) → HTTP 200"
 
     assert_db_field "cameras" "enable" "0" \
         "POST /camera/set enable=0 mis à jour en BD" \
+        "camera_id=${NEW_CAM_ID}"
+
+    RESPONSE=$(api_call POST /camera/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+        "{\"camera_id\":${NEW_CAM_ID},\"name\":\"Camera-invalid-enable\",\"enable\":\"false\"}")
+    assert_http_status 400 "POST /camera/set refuse un enable non booléen"
+    assert_db_field "cameras" "name" "Camera-Renommee" \
+        "POST /camera/set refuse les modifications si enable est invalide" \
         "camera_id=${NEW_CAM_ID}"
 fi
 

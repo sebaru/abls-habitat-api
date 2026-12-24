@@ -367,8 +367,12 @@ assert_db_field "dls" "enable" "0" \
     "POST /dls/enable enable=0 en BD" "tech_id='TEST_DLS'"
 
 log_info "Test: POST /dls/enable, /dls/restart et /dls/set - existence et droits"
+RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
+assert_http_status 400 "POST /dls/enable refuse un enable manquant"
 RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS","enable":"yes"}')
 assert_http_status 400 "POST /dls/enable enable non booléen → HTTP 400"
+RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS","enable":1}')
+assert_http_status 400 "POST /dls/enable refuse un enable numérique"
 RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"NO_SUCH_DLS","enable":true}')
 assert_http_status 404 "POST /dls/enable module inconnu → HTTP 404"
 RESPONSE=$(api_call POST /dls/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"SYS","enable":false}')

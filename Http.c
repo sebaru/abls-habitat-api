@@ -339,6 +339,22 @@
     return(TRUE);
   }
 /******************************************************************************************************************************/
+/* Http_fail_if_invalid_bool: Vérifie que le paramètre 'name' est un booléen JSON valide                                     */
+/* Entrées: le domain, le path, le msg libsoup, la requete, le nom du parametre                                               */
+/* Sortie: TRUE si le parametre n'est pas un booléen valide                                                                   */
+/******************************************************************************************************************************/
+ gboolean Http_fail_if_invalid_bool ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
+  { gboolean valid;
+    Json_check_and_get_bool ( request, name, &valid );
+    if (valid) return(FALSE);
+    gchar chaine[80];
+    gchar *domain_uuid = (domain ? domain->uuid : "master");
+    g_snprintf ( chaine, sizeof(chaine), "%s is not a valid boolean", name );
+    Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, chaine, NULL );
+    Info ( __func__, "http", domain_uuid, LOG_ERR, "%s: %s is not a valid boolean", path, name );
+    return(TRUE);
+  }
+/******************************************************************************************************************************/
 /* Http_fail_if_invalid_uuid: Teste la validité de l'UUID 'name' et envoie BAD_REQUEST s'il est invalide                      */
 /* Entrées: le domain, le path, le msg libsoup, la requete, le nom du parametre                                               */
 /* Sortie: TRUE si le parametre n'est pas un UUID valide                                                                      */

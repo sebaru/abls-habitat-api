@@ -45,7 +45,7 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "mode" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "periode" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "period_lock" )) return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "period_lock" )) return;
 
     gboolean retour       = FALSE;
     gint syn_id           = Json_get_int ( request, "syn_id" );

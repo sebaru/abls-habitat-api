@@ -812,7 +812,7 @@ end:
     Http_print_request ( domain, token, path );
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))  return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
@@ -963,6 +963,8 @@ end:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    if (Json_has_member ( request, "dry_run" ) &&
+        Http_fail_if_invalid_bool ( domain, path, msg, request, "dry_run" )) return;
     gboolean dry_run = Json_get_bool ( request, "dry_run" );
     gint user_access_level = Json_get_int ( token, "access_level" );
 

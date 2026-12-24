@@ -99,7 +99,7 @@
     if (Http_fail_if_has_not ( domain, path, msg, request, "name")) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "url")) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "access_level")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "enable")) return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 
     gint access_level = Json_get_int ( request, "access_level" );
     if (access_level < 0 || access_level > 9)
@@ -139,6 +139,8 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "camera_id")) return;
+  if (Json_has_member ( request, "enable" ) &&
+      Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 
     gint camera_id         = Json_get_int ( request, "camera_id" );
     gint user_access_level = Json_get_int ( token, "access_level" );

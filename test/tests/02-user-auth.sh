@@ -254,6 +254,13 @@ assert_master_db_field "users" "phone" "+33123450001" \
 api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"user_uuid\":\"${TEST_USER_UUID}\",\"phone\":\"\"}" >/dev/null
 
+RESPONSE=$(api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"user_uuid\":\"${TEST_USER_UUID}\",\"phone\":\"+33123450002\",\"enable\":\"true\"}")
+assert_http_status 400 "POST /user/set refuse un enable non booléen"
+assert_master_db_field "users" "phone" "" \
+    "POST /user/set ne modifie rien si un booléen est invalide" \
+    "user_uuid='${TEST_USER_UUID}'"
+
 # =============================================================================
 # TEST: POST /user/set - sans accès suffisant (readonly, level 1)
 # =============================================================================

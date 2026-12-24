@@ -452,7 +452,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))        return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" ))   return;
 
     JsonNode *Agent_node = AGENT_get_config ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!Agent_node)
@@ -712,7 +712,7 @@
   { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "mono" ))           return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "mono" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
     gboolean mono         = Json_get_bool   ( request, "mono" );

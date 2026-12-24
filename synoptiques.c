@@ -167,6 +167,8 @@
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+    if (Json_has_member ( request, "long" ) &&
+        Http_fail_if_invalid_bool ( domain, path, msg, request, "long" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
     gchar *acronyme = Json_get_string ( request, "acronyme" );
 
@@ -340,6 +342,8 @@
 
     if ( Json_has_member ( request, "syn_id" ) )                                                      /* Edition de synptique */
      { gint syn_id = Json_get_int ( request, "syn_id" );
+       if (Json_has_member ( request, "mode_affichage" ) &&
+           Http_fail_if_invalid_bool ( domain, path, msg, request, "mode_affichage" )) return;
 
        if (syn_id == 1)
            { Http_Send_json_response ( msg, FALSE, "Le synoptique racine ne peut être modifié directement", NULL ); return; }

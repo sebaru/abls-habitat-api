@@ -95,7 +95,7 @@
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "log_facility_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "enable" ))          return;
+    if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 
     gint     log_facility_id = Json_get_int    ( request, "log_facility_id" );
     gboolean enable          = Json_get_bool   ( request, "enable" );
