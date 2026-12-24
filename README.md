@@ -22,6 +22,20 @@ Main Goal is to separate things in my legacy Watchdog project and be able to sim
 
 Maybe one of you may help if interested.
 
+## Agent creation and configuration
+
+For `modbus`, `phidget`, `gpiod`, `shelly`, `sms`, `audio`, `meteo`, `ups`,
+`teleinfoedf` and `imsg`, `POST /<class>/add` creates an agent and its associated
+DLS plugin. Agent identifiers must be unique across the `agents` view; an
+existing agent or plugin returns HTTP 409. Both database records are created
+in one transaction. Compilation is queued after commit; if queuing fails, the
+API returns HTTP 500 and the agent and plugin remain present.
+
+`POST /<class>/set` only updates an existing agent, returning HTTP 404 when it
+does not exist. It does not create, update or recompile the associated plugin.
+Deploy the updated API and console together: creation through `/set` is no
+longer supported.
+
 ## DLS compilation pool
 
 `dls_compil_pool_thread_nbr` configures the number of workers shared by all

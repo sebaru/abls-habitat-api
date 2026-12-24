@@ -315,7 +315,7 @@ end:
 /* Entrée: domaine, token optionnel et plugin                                                                                 */
 /* Sortie: TRUE si la compilation est en file                                                                                 */
 /******************************************************************************************************************************/
- static gboolean Dls_compil_pool_push ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin )
+ gboolean Dls_compil_pool_push ( struct DOMAIN *domain, JsonNode *token, JsonNode *plugin )
   { if (!domain || !plugin || !Json_has_member ( plugin, "tech_id" ))
      { Info ( __func__, "dls", domain ? domain->uuid : NULL, LOG_ERR, "Invalid compilation task" ); return(FALSE); }
     if (!Global.dls_compil_pool)

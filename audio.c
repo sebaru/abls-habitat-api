@@ -50,12 +50,13 @@
     return(TRUE);
   }
 /******************************************************************************************************************************/
-/* AUDIO_SET_request_post: Appelé depuis libsoup pour éditer ou creer un audio                                                */
+/* AUDIO_ADD_request_post: Crée un agent audio et son plugin DLS                                                              */
 /* Entrée: Les paramètres libsoup                                                                                             */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- void AUDIO_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+ void AUDIO_ADD_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { gboolean retour;
+    gboolean queued = FALSE;
 
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
@@ -76,12 +77,64 @@
     gchar *description    = Normaliser_chaine ( Json_get_string( request, "description" ) );
     gint   volume         = Json_get_int( request, "volume" );
 
-    retour = DB_Write ( domain,
-                        "INSERT INTO agent_audio SET server_uuid='%s', agent_tech_id=UPPER('%s'), language='%s', device='%s', description='%s', "
-                        "volume=%d "
-                        "ON DUPLICATE KEY UPDATE server_uuid=VALUES(server_uuid), language=VALUES(language), device=VALUES(device),"
-                        "description=VALUES(description), volume=VALUES(volume)",
-                        server_uuid, agent_tech_id, language, device, description, volume );
+    if (!server_uuid || !agent_tech_id || !language || !device || !description)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL );
+       g_free ( server_uuid );
+       g_free ( agent_tech_id );
+       g_free ( language );
+       g_free ( device );
+       g_free ( description );
+       return;
+     }
+
+    gchar *request_id = Json_get_string ( request, "agent_tech_id" );
+    JsonNode *existing = Json_create();
+    gint slot = -1;
+    gboolean commit = FALSE;
+    guint status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
+    gchar *error = "Database error";
+    gchar *plugin_description = Json_get_string ( request, "description" );
+    gchar *plugin_name = Normaliser_chaine ( plugin_description && *plugin_description ? plugin_description : request_id );
+    if (!existing || !plugin_name) { error = "Memory error"; goto finish_add; }
+    slot = DB_Transaction_begin ( domain );
+    if (slot < 0) { error = "Cannot start transaction"; goto finish_add; }
+    if (!DB_Transaction_Read ( domain, slot, existing, NULL,
+                               "SELECT agent_tech_id FROM agents WHERE agent_tech_id=UPPER('%s') LIMIT 1", request_id )) goto finish_add;
+    if (Json_has_member ( existing, "agent_tech_id" ))
+     { status = SOUP_STATUS_CONFLICT; error = "Agent already exists"; goto finish_add; }
+    if (!DB_Transaction_Read ( domain, slot, existing, NULL,
+                               "SELECT tech_id FROM dls WHERE tech_id=UPPER('%s') LIMIT 1", request_id )) goto finish_add;
+    if (Json_has_member ( existing, "tech_id" ))
+     { status = SOUP_STATUS_CONFLICT; error = "DLS plugin already exists"; goto finish_add; }
+    if (!DB_Transaction_Write ( domain, slot,
+                                "INSERT INTO dls SET tech_id=UPPER('%s'), shortname='%s', name='%s', "
+                                "package='Agent_audio', enable=1, syn_id=2",
+                                request_id, plugin_name, plugin_name )) goto finish_add;
+    if (!DB_Transaction_Write ( domain, slot, "INSERT INTO agent_audio SET server_uuid='%s', agent_tech_id=UPPER('%s'), language='%s', device='%s', "
+                                "description='%s', volume=%d",
+                                server_uuid, agent_tech_id, language, device, description, volume )) goto finish_add;
+    commit = TRUE;
+finish_add:
+    if (slot >= 0 && !DB_Transaction_end ( domain, slot, commit ))
+     { error = commit ? "Commit failed; transaction outcome may be unknown" : "Rollback failed";
+       status = SOUP_STATUS_INTERNAL_SERVER_ERROR; commit = FALSE; DB_Cache_invalidate ( domain );
+     }
+    else if (commit) DB_Cache_invalidate ( domain );
+    if (commit)
+     { JsonNode *plugin = Json_create();
+       if (plugin)
+        { gchar *upper_id = g_ascii_strup ( request_id, -1 );
+          Json_add_string ( plugin, "tech_id", upper_id );
+          g_free ( upper_id );
+          queued = Dls_compil_pool_push ( domain, NULL, plugin );
+          Json_unref ( plugin );
+        }
+       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "Unable to allocate compilation task for '%s'", request_id );
+     }
+    g_free ( plugin_name );
+    if (existing) Json_unref ( existing );
+    if (!commit) Http_Send_json_response ( msg, status, error, NULL );
+    retour = commit;
 
     g_free(server_uuid);
     g_free(agent_tech_id);
@@ -89,8 +142,87 @@
     g_free(device);
     g_free(language);
 
-    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
-    Dls_create_agent_plugin ( domain, Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ), "audio" );
+    if (!retour) return;
+
+    Audit_log ( domain, token, "AUDIO", "Audio thread configured: thread=%s, device=%s, language=%s, volume=%d",
+                Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "device" ),
+                Json_get_string( request, "language" ), volume );
+    Json_add_string ( request, "agent_classe", "audio" );
+    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                          /* Stop sent to all agents */
+    Info ( __func__, "audio", domain->uuid, LOG_NOTICE, "Thread audio '%s' configured", Json_get_string( request, "agent_tech_id" ) );
+    if (!queued)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
+  }
+/******************************************************************************************************************************/
+/* AUDIO_SET_request_post: Modifie un agent audio existant                                                                   */
+/* Entrée: Les paramètres libsoup                                                                                            */
+/* Sortie: néant                                                                                                             */
+/******************************************************************************************************************************/
+ void AUDIO_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+  { gboolean retour;
+
+    if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
+    Http_print_request ( domain, token, path );
+
+    if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid"   ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "agent_tech_id" ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "language"      ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "device"        ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "description"   ))  return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "volume"        ))  return;
+
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
+
+    gchar *server_uuid    = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );
+    gchar *language       = Normaliser_chaine ( Json_get_string( request, "language" ) );
+    gchar *device         = Normaliser_chaine ( Json_get_string( request, "device" ) );
+    gchar *description    = Normaliser_chaine ( Json_get_string( request, "description" ) );
+    gint   volume         = Json_get_int( request, "volume" );
+
+    if (!server_uuid || !language || !device || !description)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL );
+       g_free ( server_uuid );
+       g_free ( language );
+       g_free ( device );
+       g_free ( description );
+       return;
+     }
+
+    gchar *request_id = Json_get_string ( request, "agent_tech_id" );
+    JsonNode *existing = Json_create();
+    gint slot = -1;
+    gboolean commit = FALSE;
+    guint status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
+    gchar *error = "Database error";
+    if (!existing) { error = "Memory error"; goto finish_set; }
+    slot = DB_Transaction_begin ( domain );
+    if (slot < 0) { error = "Cannot start transaction"; goto finish_set; }
+    if (!DB_Transaction_Read ( domain, slot, existing, NULL,
+                               "SELECT agent_tech_id FROM agent_audio WHERE agent_tech_id=UPPER('%s') FOR UPDATE",
+                               request_id )) goto finish_set;
+    if (!Json_has_member ( existing, "agent_tech_id" ))
+     { status = SOUP_STATUS_NOT_FOUND; error = "Agent not found"; goto finish_set; }
+    if (!DB_Transaction_Write ( domain, slot, "UPDATE agent_audio SET server_uuid='%s', language='%s', device='%s', "
+                        "description='%s', volume=%d WHERE agent_tech_id=UPPER('%s')",
+                        server_uuid, language, device, description, volume, Json_get_string ( request, "agent_tech_id" ) )) goto finish_set;
+    commit = TRUE;
+finish_set:
+    if (slot >= 0 && !DB_Transaction_end ( domain, slot, commit ))
+     { error = commit ? "Commit failed; transaction outcome may be unknown" : "Rollback failed";
+       status = SOUP_STATUS_INTERNAL_SERVER_ERROR; commit = FALSE; DB_Cache_invalidate ( domain );
+     }
+    else if (commit) DB_Cache_invalidate ( domain );
+    if (existing) Json_unref ( existing );
+    if (!commit) Http_Send_json_response ( msg, status, error, NULL );
+    retour = commit;
+
+    g_free(server_uuid);
+    g_free(description);
+    g_free(device);
+    g_free(language);
+
+    if (!retour) return;
 
     Audit_log ( domain, token, "AUDIO", "Audio thread configured: thread=%s, device=%s, language=%s, volume=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "device" ),
