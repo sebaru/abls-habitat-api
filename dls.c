@@ -626,22 +626,20 @@ end:
     Json_unref ( check );
   }
 /******************************************************************************************************************************/
-/* DLS_SET_request_post: Appelé depuis libsoup pour éditer ou creer un dls                                                    */
+/* DLS_ADD_request_post: Crée un plugin DLS sans le compiler                                                                  */
 /* Entrée: Les paramètres libsoup                                                                                             */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
- void DLS_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+ void DLS_ADD_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { gboolean retour = FALSE;
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tech_id" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "name" ))      return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "shortname" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "package" ))   return;
-
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
@@ -656,39 +654,67 @@ end:
 
     gint   syn_id    = Json_get_int ( request, "syn_id" );
 
-    if (Json_has_member ( request, "dls_id" ) )                                                    /* Edition d'un module DLS */
-     { gint dls_id = Json_get_int ( request, "dls_id" );
-       DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE dls_id='%d'", dls_id );
+    DB_Read ( domain, RootNode, NULL, "SELECT access_level FROM syns WHERE syn_id='%d'", syn_id );
+    if ( !Json_has_member ( RootNode, "access_level" ) )
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "SYN unknown", RootNode ); goto end; }
+    gint syn_access_level = Json_get_int ( RootNode, "access_level" );
+    if ( user_access_level < syn_access_level )
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", RootNode ); goto end; }
 
-       if ( !Json_has_member ( RootNode, "tech_id" ) )
-        { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "DLS unknown", RootNode ); goto end; }
-
-       retour = DB_Write ( domain, "UPDATE dls INNER JOIN syns USING(`syn_id`) "
-                                   "SET syn_id='%d', shortname='%s', name='%s', package='%s' WHERE dls_id='%d' "
-                                   "AND syns.access_level <= %d",
-                                    syn_id, shortname, name, package, dls_id, user_access_level );
-
-       if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); goto end; }
-       Audit_log ( domain, token, "DLS", "Plugin '%s' updated", Json_get_string ( request, "tech_id" ) );
-       DLS_COMPIL_request_post ( domain, token, path, msg, request );
-       Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS changed", RootNode );
-     }
-    else                                                                                             /* Ajout d'un module DLS */
-     { DB_Read ( domain, RootNode, NULL, "SELECT access_level FROM syns WHERE syn_id='%d'", syn_id ); /* Droit sur ce level ? */
-
-       if ( !Json_has_member ( RootNode, "access_level" ) )
-        { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "SYN unknown", RootNode ); goto end; }
-       gint syn_access_level = Json_get_int ( RootNode, "access_level" );
-       if ( user_access_level < syn_access_level )
-        { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", RootNode ); goto end; }
-
-       retour = DB_Write ( domain, "INSERT INTO dls SET syn_id='%d', tech_id='%s', shortname='%s', name='%s', package='%s'",
-                                   syn_id, tech_id, shortname, name, package );                 /* Création, sans compilation */
-       if (retour) Audit_log ( domain, token, "DLS", "Plugin '%s' created", tech_id );
-     }
+    retour = DB_Write ( domain, "INSERT INTO dls SET syn_id='%d', tech_id='%s', shortname='%s', name='%s', package='%s'",
+                                syn_id, tech_id, shortname, name, package );
+    if (retour) Audit_log ( domain, token, "DLS", "Plugin '%s' created", tech_id );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); }
     else Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS added", RootNode );
+
+end:
+    if (tech_id)   g_free(tech_id);
+    if (name)      g_free(name);
+    if (shortname) g_free(shortname);
+    if (package)   g_free(package);
+  }
+/******************************************************************************************************************************/
+/* DLS_SET_request_post: Modifie et recompile un plugin DLS existant                                                          */
+/* Entrée: Les paramètres libsoup                                                                                             */
+/* Sortie: néant                                                                                                              */
+/******************************************************************************************************************************/
+ void DLS_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
+  { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
+    Http_print_request ( domain, token, path );
+    gint user_access_level = Json_get_int ( token, "access_level" );
+
+    if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))    return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "name" ))      return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "shortname" )) return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "package" ))   return;
+    if (Http_fail_if_has_not ( domain, path, msg, request, "dls_id" ))    return;
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
+
+    JsonNode *RootNode = Http_json_node_create (msg);
+    if (!RootNode) return;
+
+    gchar *tech_id   = Normaliser_chaine ( Json_get_string( request, "tech_id" ) );
+    gchar *name      = Normaliser_chaine ( Json_get_string( request, "name" ) );
+    gchar *shortname = Normaliser_chaine ( Json_get_string( request, "shortname" ) );
+    gchar *package   = Normaliser_chaine ( Json_get_string( request, "package" ) );
+    if (!(tech_id && name && shortname && package))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", RootNode ); goto end; }
+
+    gint syn_id = Json_get_int ( request, "syn_id" );
+    gint dls_id = Json_get_int ( request, "dls_id" );
+    DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE dls_id='%d'", dls_id );
+    if ( !Json_has_member ( RootNode, "tech_id" ) )
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "DLS unknown", RootNode ); goto end; }
+
+    gboolean retour = DB_Write ( domain, "UPDATE dls INNER JOIN syns USING(`syn_id`) "
+                                         "SET syn_id='%d', shortname='%s', name='%s', package='%s' WHERE dls_id='%d' "
+                                         "AND syns.access_level <= %d",
+                                         syn_id, shortname, name, package, dls_id, user_access_level );
+    if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); goto end; }
+    Audit_log ( domain, token, "DLS", "Plugin '%s' updated", Json_get_string ( request, "tech_id" ) );
+    Json_unref ( RootNode );
+    DLS_COMPIL_request_post ( domain, token, path, msg, request );
 
 end:
     if (tech_id)   g_free(tech_id);

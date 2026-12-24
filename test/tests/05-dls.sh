@@ -2,7 +2,7 @@
 # =============================================================================
 # 05-dls.sh - Tests des endpoints DLS (programmes logiques)
 # =============================================================================
-# Endpoints testés: GET /dls/list, GET /dls/source, POST /dls/set,
+# Endpoints testés: GET /dls/list, GET /dls/source, POST /dls/add, POST /dls/set,
 #                   POST /dls/enable, POST /dls/delete, POST /dls/params,
 #                   GET /dls/monitor
 #
@@ -318,13 +318,17 @@ RESPONSE=$(api_call POST /dls/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
 
 assert_http_status 400 "POST /dls/set incomplet → HTTP 400"
 
+RESPONSE=$(api_call POST /dls/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"tech_id":"TEST_DLS","syn_id":1,"name":"Ne pas créer","shortname":"test","package":"custom"}')
+assert_http_status 400 "POST /dls/set sans dls_id → HTTP 400"
+
 log_info "Test: POST /dls/set - validation stricte du tech_id"
 VALID_TECH_ID_32="Test_DLS_$(printf 'a%.0s' {1..23})"
 INVALID_TECH_IDS=('""' '"BAD-DLS"' "\"${VALID_TECH_ID_32}X\"" 'null' '42')
 for INVALID_TECH_ID in "${INVALID_TECH_IDS[@]}"; do
     PAYLOAD=$(jq -cn --argjson tech_id "${INVALID_TECH_ID}" \
         '{tech_id:$tech_id,syn_id:1,name:"Invalid tech ID regression",shortname:"InvalidID",package:""}')
-    RESPONSE=$(api_call POST /dls/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
+    RESPONSE=$(api_call POST /dls/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
     assert_http_status 400 "DLS creation rejects tech_id=${INVALID_TECH_ID}"
     assert_db_count dls 0 "Invalid tech_id creates no DLS" "name='Invalid tech ID regression'"
 
@@ -337,7 +341,7 @@ done
 for VALID_TECH_ID in v "${VALID_TECH_ID_32}"; do
     PAYLOAD=$(jq -cn --arg tech_id "${VALID_TECH_ID}" \
         '{tech_id:$tech_id,syn_id:1,name:"Valid tech ID regression",shortname:"ValidID",package:""}')
-    RESPONSE=$(api_call POST /dls/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
+    RESPONSE=$(api_call POST /dls/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
     assert_http_status 200 "DLS creation accepts ${#VALID_TECH_ID}-character tech_id"
     assert_db_count dls 1 "DLS creation preserves tech_id case" "BINARY tech_id='${VALID_TECH_ID}'"
     db_domain_query "DELETE FROM dls WHERE tech_id='${VALID_TECH_ID}';" >/dev/null

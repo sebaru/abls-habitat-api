@@ -229,6 +229,7 @@ The console still confirms changes and calls the usual business endpoints.
 Adding an action means updating `IA_ACTIONS` and its validator in `ia_actions.c`,
 then the matching console renderer; it does not require changing the transport.
 
+`POST /dls/add` creates a plugin; `POST /dls/set` requires `dls_id` and only edits an existing plugin.
 `POST /dls/rename`, `POST /dls/enable` and `POST /dls/restart` return 404 when the
 module does not exist, and 403 when its synoptic's access level is higher than the
 user's. `POST /dls/enable` also returns 400 when `enable` is not a boolean and 403

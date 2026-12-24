@@ -755,6 +755,7 @@
        else if (!strcasecmp ( path, "/archive/get" ))      ARCHIVE_GET_request_post      ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/message/set" ))      MESSAGE_SET_request_post      ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/dls/set" ))          DLS_SET_request_post          ( domain, token, path, msg, request );
+       else if (!strcasecmp ( path, "/dls/add" ))          DLS_ADD_request_post          ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/dls/monitor" ))      DLS_MONITOR_request_post      ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/dls/rename" ))       DLS_RENAME_request_post       ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/dls/rename/bit" ))   DLS_RENAME_BIT_request_post   ( domain, token, path, msg, request );
