@@ -145,8 +145,7 @@ finish_add:
 
     Audit_log ( domain, token, "GPIO", "GPIO thread configured: agent=%s, description=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ) );
-    Json_add_string ( request, "agent_classe", "gpiod" );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                          /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
@@ -213,8 +212,7 @@ finish_set:
 
     Audit_log ( domain, token, "GPIO", "GPIO thread configured: agent=%s, description=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ) );
-    Json_add_string ( request, "agent_classe", "gpiod" );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                          /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/
@@ -278,7 +276,7 @@ finish_set:
     JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, NULL, "SELECT 'gpiod' AS agent_classe, agent_gpiod.agent_tech_id, agent_gpiod.server_uuid "
               "FROM agent_gpiod_IO INNER JOIN agent_gpiod USING (agent_tech_id) WHERE gpiod_io_id='%d'", gpiod_io_id );
-    MQTT_Send_to_domain ( domain, RootNode, "%s/THREAD_RESTART", Json_get_string( RootNode, "server_uuid" ) );/* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, Json_get_string ( RootNode, "agent_tech_id" ) );
     Json_unref(RootNode);
 
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Gpiod_IO set", NULL );

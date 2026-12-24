@@ -199,8 +199,7 @@ finish_add:
 
     Audit_log ( domain, token, "PHIDGET", "Phidget thread configured: agent=%s, description=%s, hostname=%s, serial=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ), Json_get_string( request, "hostname" ), serial );
-    Json_add_string ( request, "agent_classe", "phidget" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", agent_tech_id );                    /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, agent_tech_id );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
@@ -277,8 +276,7 @@ finish_set:
 
     Audit_log ( domain, token, "PHIDGET", "Phidget thread configured: agent=%s, description=%s, hostname=%s, serial=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ), Json_get_string( request, "hostname" ), serial );
-    Json_add_string ( request, "agent_classe", "phidget" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", agent_tech_id );                    /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, agent_tech_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/

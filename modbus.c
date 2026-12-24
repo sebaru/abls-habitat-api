@@ -174,8 +174,7 @@ finish_add:
     Audit_log ( domain, token, "MODBUS", "Modbus thread configured: agent=%s, hostname=%s",
                 Json_get_string( request, "agent_tech_id" ),
                 Json_get_string( request, "hostname" ) );
-    Json_add_string ( request, "agent_classe", "modbus" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
@@ -248,8 +247,7 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus thread configured: agent=%s, hostname=%s",
                 Json_get_string( request, "agent_tech_id" ),
                 Json_get_string( request, "hostname" ) );
-    Json_add_string ( request, "agent_classe", "modbus" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/
@@ -368,7 +366,7 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus AI configured: min=%f, max=%f, archivage=%d", min, max, archivage );
     JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, NULL, "SELECT agent_tech_id FROM agent_modbus_AI WHERE modbus_ai_id='%d'", modbus_ai_id );
-    MQTT_Send_to_domain ( domain, RootNode, "AGENT/%s/RESTART", Json_get_string( RootNode, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( RootNode, "agent_tech_id" ) );
     Json_unref(RootNode);
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Modbus_AI set", NULL );
   }
@@ -418,7 +416,7 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus AO configured: min=%g, max=%g, archivage=%d", min, max, archivage );
     JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, NULL, "SELECT agent_tech_id FROM agent_modbus_AO WHERE modbus_ao_id='%d'", modbus_ao_id );
-    MQTT_Send_to_domain ( domain, RootNode, "AGENT/%s/RESTART", Json_get_string( RootNode, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( RootNode, "agent_tech_id" ) );
     Json_unref(RootNode);
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Modbus_AO set", NULL );
   }
@@ -460,7 +458,7 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus DI configured: archivage=%d, flip=%d", archivage, flip );
     JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, NULL, "SELECT agent_tech_id FROM agent_modbus_DI WHERE modbus_di_id='%d'", modbus_di_id );
-    MQTT_Send_to_domain ( domain, RootNode, "AGENT/%s/RESTART", Json_get_string( RootNode, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( RootNode, "agent_tech_id" ) );
     Json_unref(RootNode);
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Modbus_DI set", NULL );
   }
@@ -500,7 +498,7 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus DO configured: archivage=%d", archivage );
     JsonNode *RootNode = Json_create();
     DB_Read ( domain, RootNode, NULL, "SELECT agent_tech_id FROM agent_modbus_DO WHERE modbus_do_id='%d'", modbus_do_id );
-    MQTT_Send_to_domain ( domain, RootNode, "AGENT/%s/RESTART", Json_get_string( RootNode, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( RootNode, "agent_tech_id" ) );
     Json_unref(RootNode);
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Modbus_DO set", NULL );
   }

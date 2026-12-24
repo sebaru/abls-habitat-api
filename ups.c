@@ -210,8 +210,7 @@ finish_add:
 
     Audit_log ( domain, token, "UPS", "UPS configuration updated: agent=%s, host=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "host" ) );
-    Json_add_string ( request, "agent_classe", "ups" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "ups", domain->uuid, LOG_NOTICE, "Agent ups '%s' configured", Json_get_string( request, "agent_tech_id" ) );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
@@ -294,8 +293,7 @@ finish_set:
 
     Audit_log ( domain, token, "UPS", "UPS configuration updated: agent=%s, host=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "host" ) );
-    Json_add_string ( request, "agent_classe", "ups" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "ups", domain->uuid, LOG_NOTICE, "Agent ups '%s' configured", Json_get_string( request, "agent_tech_id" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }

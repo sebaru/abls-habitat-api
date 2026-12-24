@@ -104,6 +104,31 @@
     return(RootNode);
   }
 /******************************************************************************************************************************/
+/* AGENT_send_restart_request: Envoie une demande de redémarrage au serveur propriétaire de l'agent                           */
+/* Entrées: le domaine et l'agent_tech_id                                                                                      */
+/* Sortie : néant                                                                                                              */
+/******************************************************************************************************************************/
+ void AGENT_send_restart_request ( struct DOMAIN *domain, gchar *agent_tech_id )
+  { JsonNode *Agent_node = AGENT_get_config ( domain, agent_tech_id );
+    if (!Agent_node)
+     { Info ( __func__, "agent", domain ? domain->uuid : NULL, LOG_ERR,
+              "Unable to load configuration for agent '%s' to request restart", agent_tech_id ? agent_tech_id : "(null)" );
+       return;
+     }
+
+    gchar *server_tech_id = Json_get_string ( Agent_node, "server_tech_id" );
+    gchar *configured_agent_tech_id = Json_get_string ( Agent_node, "agent_tech_id" );
+    if (!server_tech_id || !configured_agent_tech_id)
+     { Info ( __func__, "agent", domain->uuid, LOG_ERR,
+              "Incomplete configuration for agent '%s' to request restart", agent_tech_id );
+       Json_unref ( Agent_node );
+       return;
+     }
+
+    MQTT_Send_to_domain ( domain, Agent_node, "AGENT/%s/RESTART/%s", server_tech_id, configured_agent_tech_id );
+    Json_unref ( Agent_node );
+  }
+/******************************************************************************************************************************/
 /* RUN_AGENT_CONFIG_request_post: Donne la config d'un agent lors de son demarrage                                            */
 /* Entrees: les elements libsoup                                                                                              */
 /* Sortie : neant                                                                                                             */

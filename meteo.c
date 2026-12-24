@@ -193,8 +193,7 @@ finish_add:
 
     Audit_log ( domain, token, "METEO", "Weather configuration updated: agent=%s, code_insee=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "code_insee" ) );
-    Json_add_string ( request, "agent_classe", "meteo" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "meteo", domain->uuid, LOG_NOTICE, "Agent meteo '%s' configured (code_insee='%s')",
            Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "code_insee" ) );
     if (!queued)
@@ -270,8 +269,7 @@ finish_set:
 
     Audit_log ( domain, token, "METEO", "Weather configuration updated: agent=%s, code_insee=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "code_insee" ) );
-    Json_add_string ( request, "agent_classe", "meteo" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", Json_get_string( request, "agent_tech_id" ) );
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "meteo", domain->uuid, LOG_NOTICE, "Agent meteo '%s' configured (code_insee='%s')",
            Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "code_insee" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );

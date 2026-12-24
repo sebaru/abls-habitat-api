@@ -146,8 +146,7 @@ finish_add:
     Audit_log ( domain, token, "AUDIO", "Audio thread configured: thread=%s, device=%s, language=%s, volume=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "device" ),
                 Json_get_string( request, "language" ), volume );
-    Json_add_string ( request, "agent_classe", "audio" );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                          /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "audio", domain->uuid, LOG_NOTICE, "Thread audio '%s' configured", Json_get_string( request, "agent_tech_id" ) );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
@@ -225,8 +224,7 @@ finish_set:
     Audit_log ( domain, token, "AUDIO", "Audio thread configured: thread=%s, device=%s, language=%s, volume=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "device" ),
                 Json_get_string( request, "language" ), volume );
-    Json_add_string ( request, "agent_classe", "audio" );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                          /* Stop sent to all agents */
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "audio", domain->uuid, LOG_NOTICE, "Thread audio '%s' configured", Json_get_string( request, "agent_tech_id" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
@@ -460,7 +458,7 @@ end:
     Info ( __func__, "audio", domain->uuid, LOG_NOTICE, "Thread '%s' added to zone audio_zone_id=%d",
                Json_get_string( request, "agent_tech_id" ), audio_zone_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread added to zone", NULL );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                                    /* Update Master Config */
+    AGENT_send_restart_request ( domain, agent_tech_id );
 
 end:
     if (audio_zone_name) g_free(audio_zone_name);
@@ -486,7 +484,7 @@ end:
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, NULL ); return; }
 
     Audit_log ( domain, token, "AUDIO", "Thread unmapped from audio zone: audio_zone_map_id=%d", audio_zone_map_id );
-    MQTT_Send_to_domain ( domain, request, "THREAD/RESTART" );                                    /* Update Master Config */
+    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Info ( __func__, "audio", domain->uuid, LOG_NOTICE, "Thread unmapped from audio_zone_map_id=%d", audio_zone_map_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Zone audio deleted", NULL );
   }

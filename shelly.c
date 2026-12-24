@@ -159,8 +159,7 @@ finish_add:
 
     Audit_log ( domain, token, "SHELLY", "Shelly agent configured: agent=%s, hostname=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "hostname" ) );
-    Json_add_string ( request, "thread_classe", "shelly" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", agent_tech_id );
+    AGENT_send_restart_request ( domain, agent_tech_id );
     Info ( __func__, "shelly", domain->uuid, LOG_NOTICE, "Agent shelly '%s' configured", agent_tech_id );
     if (!queued)
      { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Agent and plugin created; compilation could not be queued", NULL ); return; }
@@ -235,8 +234,7 @@ finish_set:
 
     Audit_log ( domain, token, "SHELLY", "Shelly agent configured: agent=%s, hostname=%s",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "hostname" ) );
-    Json_add_string ( request, "thread_classe", "shelly" );
-    MQTT_Send_to_domain ( domain, request, "AGENT/%s/RESTART", agent_tech_id );
+    AGENT_send_restart_request ( domain, agent_tech_id );
     Info ( __func__, "shelly", domain->uuid, LOG_NOTICE, "Agent shelly '%s' configured", agent_tech_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Agent changed", NULL );
   }
