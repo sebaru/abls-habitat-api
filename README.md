@@ -67,6 +67,23 @@ and DLS agent ABI together.
 In a `switch`, DI pulse actions are requested on every run in which their
 branch is selected.
 
+## DLS execution status
+
+`dls.running_status` is a `VARCHAR(128)` immediately after `enable`, defaulting
+to `never started`. Agents report it on `<domain_uuid>/DLS_STATUS/<tech_id>`
+with `retain=false`: `Running` after successful loading of an enabled module,
+`not running` when disabled, `stopped` after clean unloading (including agent
+shutdown), or a load-error diagnostic.
+Missing fields leave the stored status unchanged; empty, non-string or
+overlong values are rejected and logged.
+
+`GET /dls/list` includes this last-reported value. After a successful write,
+the API publishes `{tech_id, running_status}` without retain on
+`<domain_uuid>/browsers/DLS/STATUS` for live console updates.
+This is not a heartbeat: an agent or network failure can leave an old status
+in the database. No replay is guaranteed after an agent/API connection loss.
+Clear any old retained `DLS_STATUS/<tech_id>` messages once during deployment.
+
 ## DLS bit renaming
 
 `POST /dls/rename/bit` requires access level 6 and access to the owning module

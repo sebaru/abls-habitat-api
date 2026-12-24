@@ -48,6 +48,110 @@ else
 fi
 
 # =============================================================================
+# TEST: Etat d'execution MQTT -> base -> REST et navigateur
+# =============================================================================
+_test_start
+if echo "${RESPONSE}" | jq -e '.dls[] | select(.tech_id == "TEST_DLS") | .running_status == "never started"' >/dev/null; then
+    _test_pass "GET /dls/list exposes the initial running_status"
+else
+    _test_fail "Missing or incorrect initial running_status" "${RESPONSE}"
+fi
+
+dls_status_exchange() {
+    local payload="$1" timeout="$2" relay_file sub_pid
+    relay_file=$(mktemp)
+    mosquitto_sub -V mqttv311 -h 127.0.0.1 -p 11883 \
+        -u "${TEST_DOMAIN_UUID}-browser" -P browser_test_001 \
+        -t "${TEST_DOMAIN_UUID}/browsers/DLS/STATUS" -C 1 -W "${timeout}" \
+        >"${relay_file}" 2>/dev/null &
+    sub_pid=$!
+    sleep 0.2
+    if ! mosquitto_pub -V mqttv311 -h 127.0.0.1 -p 11883 \
+        -u "${TEST_DOMAIN_UUID}-agent" -P test_mqtt_pass \
+        -t "${TEST_DOMAIN_UUID}/DLS_STATUS/TEST_DLS" -q 1 -m "${payload}"; then
+        _test_start
+        _test_fail "Publish DLS_STATUS" "${payload}"
+    fi
+    wait "${sub_pid}" 2>/dev/null
+    DLS_STATUS_RELAY=$(cat "${relay_file}")
+    rm -f "${relay_file}"
+}
+
+if ! command -v mosquitto_pub >/dev/null || ! command -v mosquitto_sub >/dev/null; then
+    _test_start
+    _test_fail "DLS_STATUS integration" "mosquitto_pub or mosquitto_sub is missing"
+else
+    DLS_STATUS_RESTORE=$(db_domain_query "SELECT HEX(running_status) FROM dls WHERE tech_id='TEST_DLS';")
+    DLS_COMM_RESTORE=$(db_domain_query "SELECT etat FROM mnemos_MONO WHERE tech_id='TEST_DLS' AND acronyme='COMM';")
+    if ! db_domain_query "INSERT IGNORE INTO mnemos_MONO (tech_id, acronyme) VALUES ('TEST_DLS', 'COMM');" >/dev/null; then
+        _test_start
+        _test_fail "Prepare DLS internal status bit" "SQL error"
+    fi
+    for STATUS in "Running" "not running" "stopped" "ABI mismatch: plugin=4, agent=5" "Can't load <module> & dependencies" "$(printf 'é%.0s' {1..128})"; do
+        PAYLOAD=$(jq -cn --arg status "${STATUS}" '{running_status:$status} | if $status == "Running" then . + {COMM:true} else . end')
+        dls_status_exchange "${PAYLOAD}" 5
+        if [[ "${STATUS}" == "Running" ]]; then
+            assert_db_field "mnemos_MONO" "etat" "1" "DLS_STATUS applies internal bits alongside running_status" "tech_id='TEST_DLS' AND acronyme='COMM'"
+        fi
+        assert_db_field "dls" "running_status" "${STATUS}" "DLS_STATUS persists reported state" "tech_id='TEST_DLS'"
+        _test_start
+        if echo "${DLS_STATUS_RELAY}" | jq -e --arg status "${STATUS}" \
+            '.tech_id == "TEST_DLS" and .running_status == $status' >/dev/null 2>&1; then
+            _test_pass "DLS_STATUS relays the persisted state to browsers"
+        else
+            _test_fail "DLS_STATUS browser relay" "${DLS_STATUS_RELAY}"
+        fi
+        RESPONSE=$(api_call GET /dls/list "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+        _test_start
+        if echo "${RESPONSE}" | jq -e --arg status "${STATUS}" \
+            '.dls[] | select(.tech_id == "TEST_DLS") | .running_status == $status' >/dev/null; then
+            _test_pass "GET /dls/list immediately returns the reported state"
+        else
+            _test_fail "Stale running_status in GET /dls/list" "${RESPONSE}"
+        fi
+    done
+
+    dls_status_exchange '{"COMM":false}' 2
+    assert_db_field "mnemos_MONO" "etat" "0" "Legacy DLS_STATUS still applies internal bits" "tech_id='TEST_DLS' AND acronyme='COMM'"
+    assert_db_field "dls" "running_status" "${STATUS}" "Legacy bit snapshot preserves running_status" "tech_id='TEST_DLS'"
+
+    for PAYLOAD in '{}' '{"running_status":null}' '{"running_status":42}' '{"running_status":""}' \
+        "$(jq -cn --arg status "$(printf 'x%.0s' {1..129})" '{running_status:$status}')"; do
+        dls_status_exchange "${PAYLOAD}" 2
+        _test_start
+        if [[ -z "${DLS_STATUS_RELAY}" ]]; then
+            _test_pass "Missing or invalid running_status is not relayed"
+        else
+            _test_fail "Invalid running_status relayed" "${DLS_STATUS_RELAY}"
+        fi
+        assert_db_field "dls" "running_status" "${STATUS}" "Missing or invalid status preserves the previous state" "tech_id='TEST_DLS'"
+    done
+
+    RETAINED_STATUS=$(mosquitto_sub -V mqttv311 -h 127.0.0.1 -p 11883 \
+        -u "${TEST_DOMAIN_UUID}-browser" -P browser_test_001 \
+        -t "${TEST_DOMAIN_UUID}/browsers/DLS/STATUS" --retained-only -C 1 -W 1 2>/dev/null)
+    _test_start
+    if [[ -z "${RETAINED_STATUS}" ]]; then
+        _test_pass "DLS_STATUS browser relay is not retained"
+    else
+        _test_fail "Unexpected retained DLS_STATUS relay" "${RETAINED_STATUS}"
+    fi
+    if ! db_domain_query "UPDATE dls SET running_status=UNHEX('${DLS_STATUS_RESTORE}') WHERE tech_id='TEST_DLS';" >/dev/null; then
+        _test_start
+        _test_fail "Restore DLS running_status" "SQL error"
+    fi
+    if [[ -z "${DLS_COMM_RESTORE}" ]]; then
+        DLS_COMM_CLEANUP="DELETE FROM mnemos_MONO WHERE tech_id='TEST_DLS' AND acronyme='COMM';"
+    else
+        DLS_COMM_CLEANUP="UPDATE mnemos_MONO SET etat=${DLS_COMM_RESTORE} WHERE tech_id='TEST_DLS' AND acronyme='COMM';"
+    fi
+    if ! db_domain_query "${DLS_COMM_CLEANUP}" >/dev/null; then
+        _test_start
+        _test_fail "Restore DLS internal status bit" "SQL error"
+    fi
+fi
+
+# =============================================================================
 # TEST: GET /dls/list - readonly (access insuffisant)
 # =============================================================================
 log_info "Test: GET /dls/list - readonly"

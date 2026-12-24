@@ -39,6 +39,38 @@
   };
 
 /******************************************************************************************************************************/
+/* DLS_STATUS_Handle_one: enregistre l'etat d'execution et applique les bits internes du plugin                               */
+/* Entrees: le domaine, le tech_id et le message MQTT                                                                        */
+/* Sortie : neant                                                                                                            */
+/******************************************************************************************************************************/
+ void DLS_STATUS_Handle_one ( struct DOMAIN *domain, gchar *tech_id, JsonNode *request )
+  { if (!(domain && tech_id && request)) return;
+    if (!String_is_valid_tech_id ( tech_id ) || !JSON_NODE_HOLDS_OBJECT ( request ))
+     { Info ( __func__, "dls", domain->uuid, LOG_WARNING, "DLS_STATUS dropped: invalid tech_id or payload" ); return; }
+
+    if (Json_has_member ( request, "running_status" ))
+     { gchar *status = Json_check_and_get_string ( request, "running_status", NULL );
+       if (!status || !*status || g_utf8_strlen ( status, -1 ) > 128)
+        { Info ( __func__, "dls", domain->uuid, LOG_WARNING, "DLS_STATUS '%s': invalid running_status", tech_id ); }
+       else
+        { gchar *safe = Normaliser_chaine ( status );
+          JsonNode *node = Json_create();
+          if (!safe || !node)
+           { Info ( __func__, "dls", domain->uuid, LOG_ERR, "DLS_STATUS '%s': memory error", tech_id ); }
+          else if (DB_Write ( domain, "UPDATE dls SET running_status='%s' WHERE tech_id='%s'", safe, tech_id ))
+           { DB_Cache_invalidate ( domain );
+             Json_add_string ( node, "tech_id", tech_id );
+             Json_add_string ( node, "running_status", status );
+             MQTT_Send_to_browsers ( domain, "DLS", "STATUS", node );
+           }
+          if (node) Json_unref ( node );
+          g_free ( safe );
+        }
+     }
+    SYNOPTIQUE_Apply_dls_status ( domain, tech_id, request );
+  }
+
+/******************************************************************************************************************************/
 /* Dls_load: Charge la configuration et de l'agent DLS                                                                        */
 /* Entrée: le domaine d'application, les headers HTTP et le node destination des donées                                       */
 /* Sortie: FALSE si l'agent n'est pas trouvé                                                                                  */
@@ -436,7 +468,7 @@ end:
     if (!RootNode) return;
 
     gboolean retour = DB_Read ( domain, RootNode, "dls",
-                                "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, "
+                                "SELECT d.dls_id, d.tech_id, d.package, d.syn_id, d.name, d.shortname, d.enable, d.running_status, "
                                 "d.compil_date, d.compil_time, d.compil_user, d.warning_count, d.error_count, "
                                 "d.nbr_compil, d.nbr_ligne, ps.page as ppage, s.page as page "
                                 "FROM dls AS d "

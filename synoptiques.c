@@ -92,16 +92,17 @@
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Synoptiques status recalculated", NULL );
   }
 /******************************************************************************************************************************/
-/* DLS_STATUS_Handle_one: applique le snapshot des bits internes d'un plugin DLS                                              */
+/* SYNOPTIQUE_Apply_dls_status: applique les bits internes d'un plugin aux statuts des synoptiques                            */
 /* Entrées: le domain, le tech_id, la request JSON contenant le snapshot des bits internes du plugin DLS                      */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
- void DLS_STATUS_Handle_one ( struct DOMAIN *domain, gchar *tech_id, JsonNode *request )
+ void SYNOPTIQUE_Apply_dls_status ( struct DOMAIN *domain, gchar *tech_id, JsonNode *request )
   { gchar **acronymes = SYN_STATUS_acronymes;
     if (!(domain && tech_id && request)) return;
 
     JsonNode *RootNode = Json_create ();
-    if (!RootNode) return;
+    if (!RootNode)
+     { Info ( __func__, "dls", domain->uuid, LOG_ERR, "DLS_STATUS '%s': memory error", tech_id ); return; }
     Json_add_string ( RootNode, "tech_id", tech_id );
 
     gint cpt = 0;

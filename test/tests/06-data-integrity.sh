@@ -17,7 +17,17 @@ log_suite "Suite 06 - Intégrité des données"
 
 ADMIN_TOKEN=$(make_admin_token)
 
-assert_master_db_field "domains" "db_version" "134" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+assert_master_db_field "domains" "db_version" "135" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+RUNNING_STATUS_SCHEMA=$(db_domain_query "SELECT CONCAT(c.COLUMN_TYPE, '|', c.COLUMN_DEFAULT, '|', p.COLUMN_NAME)
+    FROM information_schema.COLUMNS c JOIN information_schema.COLUMNS p
+    ON p.TABLE_SCHEMA=c.TABLE_SCHEMA AND p.TABLE_NAME=c.TABLE_NAME AND p.ORDINAL_POSITION=c.ORDINAL_POSITION-1
+    WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME='dls' AND c.COLUMN_NAME='running_status';")
+_test_start
+if [[ "${RUNNING_STATUS_SCHEMA}" == "varchar(128)|'never started'|enable" ]]; then
+    _test_pass "Migration adds running_status after enable with its initial value and 128-character limit"
+else
+    _test_fail "Incorrect running_status migration" "${RUNNING_STATUS_SCHEMA}"
+fi
 TRIGGER_TABLE=$(db_domain_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mnemos_TRIGGER';")
 _test_start
 if [[ "${TRIGGER_TABLE}" == "1" ]]; then

@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 134
+ #define DOMAIN_DATABASE_VERSION 135
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -628,6 +628,7 @@
                "`name` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL,"
                "`shortname` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`enable` BOOLEAN NOT NULL DEFAULT '0',"
+               "`running_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'never started',"
                "`compil_date` DATETIME NOT NULL DEFAULT NOW(),"
                "`compil_time` INT(11) NOT NULL DEFAULT '0',"
                "`compil_user` VARCHAR(64) NOT NULL DEFAULT '',"
@@ -2418,6 +2419,10 @@
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_trigger_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" )) return;
+     }
+    if (db_version<135)
+     { if (!DB_Write ( domain, "ALTER TABLE `dls` ADD COLUMN IF NOT EXISTS `running_status` "
+                               "VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'never started' AFTER `enable`" )) return;
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,

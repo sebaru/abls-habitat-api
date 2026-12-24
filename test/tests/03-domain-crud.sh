@@ -148,7 +148,7 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "134" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    assert_master_db_field "domains" "db_version" "135" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""
@@ -201,6 +201,17 @@ if [[ -n "${NEW_DOMAIN_UUID}" ]]; then
         _test_pass "Le nouveau domaine possède la table des triggers"
     else
         _test_fail "Table des triggers absente du nouveau domaine" "tables=${NEW_TRIGGER_TABLE}"
+    fi
+
+    RUNNING_STATUS_SCHEMA=$(domain_db_query "SELECT CONCAT(c.COLUMN_TYPE, '|', c.COLUMN_DEFAULT, '|', p.COLUMN_NAME)
+        FROM information_schema.COLUMNS c JOIN information_schema.COLUMNS p
+        ON p.TABLE_SCHEMA=c.TABLE_SCHEMA AND p.TABLE_NAME=c.TABLE_NAME AND p.ORDINAL_POSITION=c.ORDINAL_POSITION-1
+        WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME='dls' AND c.COLUMN_NAME='running_status';")
+    _test_start
+    if [[ "${RUNNING_STATUS_SCHEMA}" == "varchar(128)|'never started'|enable" ]]; then
+        _test_pass "POST /domain/add creates running_status after enable with default never started"
+    else
+        _test_fail "Incorrect running_status schema in new domain" "${RUNNING_STATUS_SCHEMA}"
     fi
 
     DLS_COMPIL_STATUS_COLUMNS=$(domain_db_query "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dls' AND COLUMN_NAME='compil_status';")
