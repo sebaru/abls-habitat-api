@@ -147,7 +147,7 @@
     return ( DB_Write ( domain,
                         "UPDATE dls SET compil_date = NOW(), compil_time = '%d', compil_user='%s', "
                         "nbr_ligne = LENGTH(`sourcecode`)-LENGTH(REPLACE(`sourcecode`,'\n',''))+1, "
-                        "error_count='%d', warning_count='%d' "
+                        "error_count='%d', warning_count='%d', nbr_compil = nbr_compil + 1 "
                         "WHERE tech_id='%s'",
                         Json_get_int  ( PluginNode, "compil_time" ),
                         (token ? Json_get_string ( token, "preferred_username" ) : "système"),
