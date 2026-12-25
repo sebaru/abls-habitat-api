@@ -7,11 +7,24 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/test-utils.sh"
+source "${SCRIPT_DIR}/../lib/mqtt-test-utils.sh"
 
 log_suite "Suite 13 - GPIOd"
 
 ADMIN_TOKEN=$(make_admin_token)
 READONLY_TOKEN=$(make_readonly_token)
+
+trap mqtt_capture_cleanup EXIT
+GPIO_SERVER=$(db_domain_query "SELECT s.agent_tech_id FROM agent_server s JOIN agent_gpiod a USING (server_uuid) WHERE a.agent_tech_id='TEST_GPIOD';")
+GPIO_SERVER_UUID=$(db_domain_query "SELECT server_uuid FROM agent_gpiod WHERE agent_tech_id='TEST_GPIOD';")
+if [[ -z "${GPIO_SERVER}" || -z "${GPIO_SERVER_UUID}" ]] || \
+   ! command -v mosquitto_sub >/dev/null || ! command -v stdbuf >/dev/null; then
+    _test_start
+    _test_fail "Préparation MQTT GPIOD" "Serveur ou outils MQTT introuvables"
+    print_suite_summary "Suite 13 - GPIOd"
+    exit 1
+fi
+GPIO_RESTART=$(mqtt_expected_command "${GPIO_SERVER}" RESTART TEST_GPIOD gpiod "${GPIO_SERVER_UUID}")
 
 # =============================================================================
 # GPIOd
@@ -73,10 +86,12 @@ assert_http_status 403 "POST /gpiod/set readonly → HTTP 403"
 # POST /gpiod/set/io
 log_info "Test: POST /gpiod/set/io - modification libellé GPIO_01"
 GPIO_IO_ID=$(db_domain_query "SELECT gpiod_io_id FROM agent_gpiod_IO WHERE agent_tech_id='TEST_GPIOD' AND agent_acronyme='GPIO_01' LIMIT 1;")
+mqtt_capture_start TEST_GPIOD || { print_suite_summary "Suite 13 - GPIOd"; exit 1; }
 RESPONSE=$(api_call POST /gpiod/set/io "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"gpiod_io_id":'"${GPIO_IO_ID:-0}"',"mode_inout":0,"mode_activelow":false,"description":"GPIO IO modifié"}')
 
 assert_http_status 200 "POST /gpiod/set/io → HTTP 200"
+mqtt_capture_assert "/gpiod/set/io publie RESTART au serveur propriétaire" "[${GPIO_RESTART}]"
 
 GPIO_IO_LIB=$(db_domain_query "SELECT description FROM agent_gpiod_IO WHERE agent_tech_id='TEST_GPIOD' AND agent_acronyme='GPIO_01' LIMIT 1;")
 _test_start

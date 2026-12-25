@@ -12,12 +12,15 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/test-utils.sh"
+source "${SCRIPT_DIR}/../lib/mqtt-test-utils.sh"
 
 log_suite "Suite 09 - Agents"
 
 ADMIN_TOKEN=$(make_admin_token)
 USER_TOKEN=$(make_user_token)
 READONLY_TOKEN=$(make_readonly_token)
+
+trap mqtt_capture_cleanup EXIT
 
 log_info "Test: GET /log/facility/list"
 RESPONSE=$(api_call GET /log/facility/list "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
@@ -384,6 +387,33 @@ for action in log_level enable start restart stop; do
     RESPONSE=$(api_call POST "/agent/${action}" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{}')
     assert_http_status 400 "POST /agent/${action} sans agent_tech_id → HTTP 400"
 done
+
+log_info "Test: commandes MQTT start, stop et restart"
+COMMAND_SERVER=$(db_domain_query "SELECT s.agent_tech_id FROM agent_server s JOIN agent_phidget a USING (server_uuid) WHERE a.agent_tech_id='TEST_PHIDGET';")
+COMMAND_SERVER_UUID=$(db_domain_query "SELECT server_uuid FROM agent_phidget WHERE agent_tech_id='TEST_PHIDGET';")
+if [[ -z "${COMMAND_SERVER}" || -z "${COMMAND_SERVER_UUID}" ]] || \
+   ! command -v mosquitto_sub >/dev/null || ! command -v stdbuf >/dev/null; then
+    _test_start
+    _test_fail "Préparation des commandes MQTT" "Serveur ou outils MQTT introuvables"
+else
+    for action in start stop restart; do
+        mqtt_capture_start TEST_PHIDGET || { print_suite_summary "Suite 09 - Agents"; exit 1; }
+        RESPONSE=$(api_call POST "/agent/${action}" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"agent_tech_id":"TEST_PHIDGET"}')
+        assert_http_status 200 "POST /agent/${action} → HTTP 200"
+        expected=$(mqtt_expected_command "${COMMAND_SERVER}" "${action^^}" TEST_PHIDGET phidget "${COMMAND_SERVER_UUID}")
+        mqtt_capture_assert "/agent/${action} publie la commande au serveur propriétaire" "[${expected}]"
+
+        mqtt_capture_start TEST_PHIDGET || { print_suite_summary "Suite 09 - Agents"; exit 1; }
+        RESPONSE=$(api_call POST "/agent/${action}" "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" '{"agent_tech_id":"TEST_PHIDGET"}')
+        assert_http_status 403 "POST /agent/${action} readonly → HTTP 403"
+        mqtt_capture_assert "/agent/${action} refusé ne publie aucune commande" '[]'
+
+        mqtt_capture_start NO_SUCH_AGENT || { print_suite_summary "Suite 09 - Agents"; exit 1; }
+        RESPONSE=$(api_call POST "/agent/${action}" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"agent_tech_id":"NO_SUCH_AGENT"}')
+        assert_http_status 404 "POST /agent/${action} agent inconnu → HTTP 404"
+        mqtt_capture_assert "/agent/${action} inconnu ne publie aucune commande" '[]'
+    done
+fi
 
 # =============================================================================
 # TEST: POST /agent/upgrade
