@@ -19,7 +19,7 @@ restore_provider() {
     api_call POST /domain/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
         "{\"domain_uuid\":\"${TEST_DOMAIN_UUID}\",\"ia_provider\":\"mistral\",\"ia_model\":\"\"}" >/dev/null
 }
-trap 'restore_provider; [[ -n "${OLLAMA_PID:-}" ]] && kill "${OLLAMA_PID}" 2>/dev/null; rm -rf "${TMP_DIR}"' EXIT
+trap 'restore_provider; [[ -n "${OLLAMA_PID:-}" ]] && kill "${OLLAMA_PID}" 2>/dev/null; rm -rf "${TMP_DIR}"; test_run_cleanup_state' EXIT
 
 # Faux serveur Ollama en streaming SSE: refuse toute requête avec Authorization, vérifie le modèle et stream=true.
 # Le mode est choisi par un mot-clé dans le dernier message: MODE_SOURCE, MODE_SLOW (12s de silence), MODE_HANG (sans fin),

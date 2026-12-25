@@ -11,14 +11,15 @@ Suite de tests fonctionnels Bash/curl pour l'API ABLS Habitat. Les tests vérifi
 | `jq`   | 1.6        | Parsing JSON |
 | `mariadb`| client 11  | Requêtes directes MariaDB |
 | `podman` | v4+ | Base de données de test (compose si disponible, sinon mode direct) |
+| `flock` | util-linux | Verrou exclusif de l'environnement de test |
 
 Installation des outils client sur Debian/Ubuntu :
 
 ```bash
-sudo apt install curl jq mariadb-client podman podman-compose
+sudo apt install curl jq mariadb-client podman podman-compose util-linux
+```
 
 Note: si `podman compose` n'est pas disponible, les scripts utilisent automatiquement `podman run` en mode direct.
-```
 
 ## Architecture
 
@@ -53,6 +54,7 @@ Le dossier [tests/](tests/) contient une suite Bash par catégorie. Les catégor
 | [tests/26-agent-add-set.sh](tests/26-agent-add-set.sh) | Création/modification des dix classes, commandes MQTT, migrations aller/retour et rollback |
 
 Les scripts partagent [lib/test-utils.sh](lib/test-utils.sh), tandis que [run-all-tests.sh](run-all-tests.sh) orchestre l’exécution de tous les fichiers `tests/*.sh` et écrit les rapports dans [results/](results/).
+Le lanceur et les suites lancées directement verrouillent l'environnement de test : deux exécutions concurrentes sont refusées afin d'éviter les collisions de fixtures. Les codes HTTP et corps de réponse sont enregistrés dans un répertoire temporaire propre à l'exécution.
 La suite 26 compile un test isolé et nécessite les outils et bibliothèques de développement utilisés pour compiler l'API.
 La suite `26-agent-add-set.sh` compile également un test isolé des rejets MQTT
 locaux et nécessite `mosquitto_sub` et `stdbuf` pour capturer les commandes

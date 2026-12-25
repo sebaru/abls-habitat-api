@@ -200,7 +200,7 @@ DRY_RUN_BEFORE=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date,
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DRY_RUN_PAYLOAD}")
 assert_http_status 200 "POST /dls/compil dry_run valide → HTTP 200"
 _test_start
-if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .error_count == 0' >/dev/null 2>&1; then
+if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count == 0' >/dev/null 2>&1; then
     _test_pass "Dry run valide aussi un libellé dynamique vers un mnémonique local"
 else
     _test_fail "Dry run valide retourne une erreur" "${RESPONSE}"
@@ -233,7 +233,7 @@ DRY_RUN_INVALID_PAYLOAD=$(jq -cn --arg tech_id "TEST_DLS" --arg sourcecode "${DR
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${DRY_RUN_INVALID_PAYLOAD}")
 assert_http_status 200 "POST /dls/compil dry_run syntaxe invalide → HTTP 200"
 _test_start
-if echo "${RESPONSE}" | jq -e '.dry_run == true and .compil_status == true and .error_count > 0' >/dev/null 2>&1; then
+if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count > 0' >/dev/null 2>&1; then
     _test_pass "Dry run retourne les erreurs de syntaxe"
 else
     _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"

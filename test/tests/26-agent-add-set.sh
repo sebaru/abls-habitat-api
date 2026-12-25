@@ -27,7 +27,7 @@ else
     _test_fail "Migration MQTT isolée" "Échec de compilation ou du test"
 fi
 
-trap mqtt_capture_cleanup EXIT
+trap 'mqtt_capture_cleanup; test_run_cleanup_state' EXIT
 if ! command -v mosquitto_sub >/dev/null || ! command -v stdbuf >/dev/null; then
     _test_start
     _test_fail "Prérequis MQTT" "mosquitto_sub et stdbuf sont nécessaires"
@@ -55,6 +55,7 @@ cleanup_agent_add_set() {
         db_domain_query "DELETE FROM dls WHERE tech_id='${tech_id}';" >/dev/null
     done
     db_domain_query "DELETE FROM agent_server WHERE server_uuid='${NEW_SERVER_UUID}';" >/dev/null
+    test_run_cleanup_state
 }
 trap cleanup_agent_add_set EXIT
 

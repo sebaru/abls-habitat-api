@@ -121,6 +121,7 @@ cleanup() {
     fi
     local file
     for file in "${TEMP_FILES[@]}"; do rm -f -- "${file}"; done
+    test_run_cleanup_state
 }
 trap cleanup EXIT
 

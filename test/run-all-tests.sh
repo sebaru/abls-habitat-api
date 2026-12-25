@@ -25,6 +25,7 @@ API_PORT="${API_PORT:-15562}"
 # Couleurs et icônes
 # -----------------------------------------------------------------------------
 source "${SCRIPT_DIR}/lib/colors.sh"
+source "${SCRIPT_DIR}/lib/test-run-context.sh"
 
 find_listen_pids() {
     local port="$1"
@@ -132,7 +133,7 @@ echo "${BOLD}${BLUE}============================================================
 echo ""
 
 MISSING_DEPS=false
-for dep in curl jq; do
+for dep in curl jq flock; do
     if ! command -v "${dep}" &>/dev/null; then
         echo "${RED}${ICON_FAIL} Prérequis manquant: ${dep}${RESET}"
         MISSING_DEPS=true
@@ -174,6 +175,15 @@ echo "${GREEN}${ICON_PASS} Client SQL: ${DB_CLIENT}${RESET}"
 # Répertoire results/
 # -----------------------------------------------------------------------------
 mkdir -p "${SCRIPT_DIR}/results"
+TEST_RESULTS_DIR="$(cd "${SCRIPT_DIR}/results" && pwd)"
+if ! test_run_acquire_lock "${TEST_RESULTS_DIR}"; then
+    exit 1
+fi
+if ! test_run_create_state "${TEST_RESULTS_DIR}"; then
+    echo "${RED}${ICON_FAIL} Impossible de créer l'espace temporaire des résultats de test.${RESET}" >&2
+    exit 1
+fi
+trap test_run_cleanup_state EXIT
 if [[ -z "${OUTPUT_FILE}" ]]; then
     OUTPUT_FILE="${SCRIPT_DIR}/results/report-$(date +%Y%m%d-%H%M%S).txt"
 fi

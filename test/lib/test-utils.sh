@@ -7,6 +7,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/colors.sh"
+source "${SCRIPT_DIR}/test-run-context.sh"
 
 # =============================================================================
 # Configuration par défaut (overridable via variables d'env)
@@ -51,6 +52,23 @@ TESTS_TOTAL=0
 # Variables pour les derniers résultats d'appels API
 LAST_HTTP_CODE=0
 LAST_RESPONSE=""
+mkdir -p "${SCRIPT_DIR}/../results" || {
+    echo "[FAIL] Impossible de créer le répertoire des résultats de test." >&2
+    exit 1
+}
+TEST_RESULTS_DIR="$(cd "${SCRIPT_DIR}/../results" && pwd)"
+
+if ! test_run_acquire_lock "${TEST_RESULTS_DIR}"; then
+    exit 1
+fi
+if ! test_run_create_state "${TEST_RESULTS_DIR}"; then
+    echo "[FAIL] Impossible de créer l'espace temporaire des résultats de test." >&2
+    exit 1
+fi
+LAST_HTTP_RESULT_FILE="${TEST_STATE_DIR}/last_http_result"
+if [[ "${TEST_STATE_DIR_OWNED:-false}" == "true" ]]; then
+    trap test_run_cleanup_state EXIT
+fi
 
 # =============================================================================
 # Fonctions d'affichage
@@ -189,7 +207,6 @@ generate_jwt_custom() {
 # Retourne: réponse JSON sur stdout + code HTTP dans LAST_HTTP_CODE (000 si le corps est vide)
 # =============================================================================
 LAST_HTTP_CODE=0
-LAST_HTTP_CODE_FILE="${SCRIPT_DIR}/../results/.last_http_code"
 
 extract_http_response_parts() {
     local full_response="$1"
@@ -204,22 +221,32 @@ extract_http_response_parts() {
     echo "${body}"
 }
 
-set_last_http_code() {
+set_last_http_result() {
     local code="$1"
-    LAST_HTTP_CODE="${code}"
-    mkdir -p "$(dirname "${LAST_HTTP_CODE_FILE}")" 2>/dev/null || true
-    printf "%s" "${code}" > "${LAST_HTTP_CODE_FILE}" 2>/dev/null || true
-}
+    local response="$2"
+    local temporary_file
 
-set_last_response() {
-    local response="$1"
+    temporary_file="$(mktemp "${TEST_STATE_DIR}/.last_http_result.XXXXXX")" || return 1
+    if ! printf "%s\n%s" "${code}" "${response}" > "${temporary_file}" ||
+       ! mv -f -- "${temporary_file}" "${LAST_HTTP_RESULT_FILE}"; then
+        rm -f -- "${temporary_file}"
+        return 1
+    fi
+
+    LAST_HTTP_CODE="${code}"
     LAST_RESPONSE="${response}"
 }
 
 refresh_last_http_code() {
-    if [[ -f "${LAST_HTTP_CODE_FILE}" ]]; then
-        LAST_HTTP_CODE="$(cat "${LAST_HTTP_CODE_FILE}" 2>/dev/null || echo "${LAST_HTTP_CODE}")"
+    if [[ ! -r "${LAST_HTTP_RESULT_FILE}" ]]; then
+        LAST_HTTP_CODE=000
+        LAST_RESPONSE=""
+        return 1
     fi
+
+    IFS= read -r LAST_HTTP_CODE < "${LAST_HTTP_RESULT_FILE}" || LAST_HTTP_CODE=000
+    LAST_RESPONSE="$(sed '1d' "${LAST_HTTP_RESULT_FILE}")"
+    return 0
 }
 
 api_call() {
@@ -250,8 +277,10 @@ api_call() {
     code="$(echo "${parsed}" | sed -n '1p')"
     body="$(echo "${parsed}" | sed -n '2,$p')"
     [[ -n "${body}" ]] || code="000"
-    set_last_http_code "${code}"
-    set_last_response "${body}"
+    set_last_http_result "${code}" "${body}" || {
+        log_fail "Impossible d'enregistrer la réponse HTTP de ${method} ${path}"
+        return 1
+    }
     echo "${body}"
 }
 
@@ -320,8 +349,10 @@ api_call_agent() {
     code="$(echo "${parsed}" | sed -n '1p')"
     body="$(echo "${parsed}" | sed -n '2,$p')"
     [[ -n "${body}" ]] || code="000"
-    set_last_http_code "${code}"
-    set_last_response "${body}"
+    set_last_http_result "${code}" "${body}" || {
+        log_fail "Impossible d'enregistrer la réponse HTTP de ${method} ${path}"
+        return 1
+    }
     echo "${body}"
 }
 
@@ -343,8 +374,10 @@ api_call_no_auth() {
     code="$(echo "${parsed}" | sed -n '1p')"
     body="$(echo "${parsed}" | sed -n '2,$p')"
     [[ -n "${body}" ]] || code="000"
-    set_last_http_code "${code}"
-    set_last_response "${body}"
+    set_last_http_result "${code}" "${body}" || {
+        log_fail "Impossible d'enregistrer la réponse HTTP de ${method} ${path}"
+        return 1
+    }
     echo "${body}"
 }
 
@@ -403,7 +436,7 @@ db_arch_query() {
 # Incrémente le compteur de tests
 _test_start() {
     TESTS_TOTAL=$((TESTS_TOTAL + 1))
-    refresh_last_http_code
+    refresh_last_http_code || true
 }
 
 # Marque un test comme réussi
@@ -464,7 +497,10 @@ assert_http_status() {
     local test_name="$2"
     _test_start
 
-    refresh_last_http_code
+    if ! refresh_last_http_code; then
+        _test_fail "${test_name}" "aucun résultat HTTP corrélé à l'appel API"
+        return 1
+    fi
 
     local status_msg
     status_msg=$(get_http_status_message "${LAST_HTTP_CODE}")

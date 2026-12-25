@@ -20,7 +20,7 @@ ADMIN_TOKEN=$(make_admin_token)
 USER_TOKEN=$(make_user_token)
 READONLY_TOKEN=$(make_readonly_token)
 
-trap mqtt_capture_cleanup EXIT
+trap 'mqtt_capture_cleanup; test_run_cleanup_state' EXIT
 
 log_info "Test: GET /log/facility/list"
 RESPONSE=$(api_call GET /log/facility/list "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")

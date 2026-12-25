@@ -115,7 +115,10 @@ PARSED_RESPONSE=$(extract_http_response_parts "${FULL_RESPONSE}")
 HTTP_CODE="$(echo "${PARSED_RESPONSE}" | sed -n '1p')"
 HTTP_BODY="$(echo "${PARSED_RESPONSE}" | sed -n '2,$p')"
 [[ -n "${HTTP_BODY}" ]] || HTTP_CODE="000"
-set_last_http_code "${HTTP_CODE}"
+set_last_http_result "${HTTP_CODE}" "${HTTP_BODY}" || {
+    log_fail "Impossible d'enregistrer la réponse HTTP de /run/agent/config"
+    exit 1
+}
 _test_start
 if [[ "${HTTP_CODE}" == "400" ]]; then
     _test_pass "/run/* sans X-ABLS-DOMAIN → HTTP 400"

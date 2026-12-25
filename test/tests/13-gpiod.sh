@@ -14,7 +14,7 @@ log_suite "Suite 13 - GPIOd"
 ADMIN_TOKEN=$(make_admin_token)
 READONLY_TOKEN=$(make_readonly_token)
 
-trap mqtt_capture_cleanup EXIT
+trap 'mqtt_capture_cleanup; test_run_cleanup_state' EXIT
 GPIO_SERVER=$(db_domain_query "SELECT s.agent_tech_id FROM agent_server s JOIN agent_gpiod a USING (server_uuid) WHERE a.agent_tech_id='TEST_GPIOD';")
 GPIO_SERVER_UUID=$(db_domain_query "SELECT server_uuid FROM agent_gpiod WHERE agent_tech_id='TEST_GPIOD';")
 if [[ -z "${GPIO_SERVER}" || -z "${GPIO_SERVER_UUID}" ]] || \

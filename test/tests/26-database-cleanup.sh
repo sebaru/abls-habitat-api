@@ -5,7 +5,7 @@ source "${TEST_DIR}/../lib/test-utils.sh"
 log_suite "Suite 26 - Nettoyage SQL détaché"
 
 TEST_BINARY=$(mktemp "${TMPDIR:-/tmp}/abls-cleanup-test.XXXXXX")
-trap 'rm -f "${TEST_BINARY}"' EXIT
+trap 'rm -f "${TEST_BINARY}"; test_run_cleanup_state' EXIT
 
 _test_start
 if gcc -g -ffunction-sections -fdata-sections -Wno-discarded-qualifiers \

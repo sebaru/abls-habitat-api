@@ -15,7 +15,7 @@ ADMIN_TOKEN=$(make_admin_token)
 WHISPER_URL=$(jq -r '.whisper_url' "${SCRIPT_DIR}/../config/abls-habitat-api.test.conf")
 WHISPER_PORT=$(echo "${WHISPER_URL}" | sed -E 's#^https?://[^:/]+:([0-9]+).*#\1#')
 TMP_DIR=$(mktemp -d)
-trap '[[ -n "${WHISPER_PID:-}" ]] && kill "${WHISPER_PID}" 2>/dev/null; rm -rf "${TMP_DIR}"' EXIT
+trap '[[ -n "${WHISPER_PID:-}" ]] && kill "${WHISPER_PID}" 2>/dev/null; rm -rf "${TMP_DIR}"; test_run_cleanup_state' EXIT
 
 # Faux serveur Whisper: vérifie le multipart et renvoie un texte fixe
 cat > "${TMP_DIR}/whisper.py" <<'EOF'
@@ -58,8 +58,15 @@ voice_post() {
                 -H "Content-Type: ${content_type}" -H "Authorization: Bearer ${token}" \
                 -H "X-ABLS-DOMAIN: ${TEST_DOMAIN_UUID}" --data-binary "@${file}" 2>/dev/null)
     parsed="$(extract_http_response_parts "${full}")"
-    set_last_http_code "$(echo "${parsed}" | sed -n '1p')"
-    echo "${parsed}" | sed -n '2,$p'
+    local code body
+    code="$(echo "${parsed}" | sed -n '1p')"
+    body="$(echo "${parsed}" | sed -n '2,$p')"
+    [[ -n "${body}" ]] || code="000"
+    set_last_http_result "${code}" "${body}" || {
+        log_fail "Impossible d'enregistrer la réponse HTTP de POST /assistant/voice"
+        return 1
+    }
+    echo "${body}"
 }
 
 # =============================================================================

@@ -111,22 +111,34 @@ assert_http_status 200 "GET /status niveau 9 → HTTP 200"
 # TEST: Accès sans token
 # =============================================================================
 log_info "Test: GET /user/profil sans token"
-RESPONSE=$(curl -s -w "\n__HTTP_CODE:%{http_code}" \
+RAW_RESPONSE=$(curl -s -w "\n__HTTP_CODE:%{http_code}" \
     -X GET "${API_URL}/user/profil" \
     -H "X-ABLS-DOMAIN: ${TEST_DOMAIN_UUID}" 2>/dev/null)
-LAST_HTTP_CODE="${RESPONSE##*__HTTP_CODE:}"
-set_last_http_code "${LAST_HTTP_CODE}"
+PARSED_RESPONSE=$(extract_http_response_parts "${RAW_RESPONSE}")
+LAST_HTTP_CODE=$(printf '%s\n' "${PARSED_RESPONSE}" | sed -n '1p')
+RESPONSE=$(printf '%s\n' "${PARSED_RESPONSE}" | sed -n '2,$p')
+[[ -n "${RESPONSE}" ]] || LAST_HTTP_CODE=000
+set_last_http_result "${LAST_HTTP_CODE}" "${RESPONSE}" || {
+    log_fail "Impossible d'enregistrer la réponse HTTP de GET /user/profil"
+    exit 1
+}
 assert_http_status 401 "GET /user/profil sans token → HTTP 401"
 
 # =============================================================================
 # TEST: Accès sans header X-ABLS-DOMAIN sur /user/profil
 # =============================================================================
 log_info "Test: GET /user/profil sans X-ABLS-DOMAIN"
-RESPONSE=$(curl -s -w "\n__HTTP_CODE:%{http_code}" \
+RAW_RESPONSE=$(curl -s -w "\n__HTTP_CODE:%{http_code}" \
     -X GET "${API_URL}/user/profil" \
     -H "Authorization: Bearer ${ADMIN_TOKEN}" 2>/dev/null)
-LAST_HTTP_CODE="${RESPONSE##*__HTTP_CODE:}"
-set_last_http_code "${LAST_HTTP_CODE}"
+PARSED_RESPONSE=$(extract_http_response_parts "${RAW_RESPONSE}")
+LAST_HTTP_CODE=$(printf '%s\n' "${PARSED_RESPONSE}" | sed -n '1p')
+RESPONSE=$(printf '%s\n' "${PARSED_RESPONSE}" | sed -n '2,$p')
+[[ -n "${RESPONSE}" ]] || LAST_HTTP_CODE=000
+set_last_http_result "${LAST_HTTP_CODE}" "${RESPONSE}" || {
+    log_fail "Impossible d'enregistrer la réponse HTTP de GET /user/profil"
+    exit 1
+}
 # /user/profil est un endpoint authentifié hors domaine
 assert_http_status 200 "GET /user/profil sans X-ABLS-DOMAIN → HTTP 200"
 assert_json_field "${RESPONSE}" "user_uuid" "${TEST_ADMIN_UUID}" "GET /user/profil sans X-ABLS-DOMAIN retourne le bon user_uuid"
