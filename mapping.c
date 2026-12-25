@@ -208,7 +208,7 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_MAPPING_SEARCH_TXT_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" ))  return;
+  { if (Http_fail_if_invalid_string ( domain, path, msg, request, "agent_acronyme" ))  return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;

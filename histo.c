@@ -91,8 +91,8 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "search")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "period")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "search")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "period")) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;

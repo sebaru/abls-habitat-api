@@ -62,9 +62,9 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid"   ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "language"      ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "device"        ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description"   ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "language"      ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "device"        ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description"   ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "volume"        ))  return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -164,9 +164,9 @@ finish_add:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid"   ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "language"      ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "device"        ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description"   ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "language"      ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "device"        ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description"   ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "volume"        ))  return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -255,8 +255,8 @@ finish_set:
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description"     ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "audio_zone_name" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description"     ))  return;
 
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string( request, "audio_zone_name" ) );
     gchar *description     = Normaliser_chaine ( Json_get_string( request, "description" ) );
@@ -320,7 +320,7 @@ end:
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "audio_zone_name" )) return;
 
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string ( request, "audio_zone_name" ) );
     if (!audio_zone_name) { Http_Send_json_response ( msg, FALSE, "Memory error", NULL ); return; }
@@ -429,7 +429,7 @@ end:
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "audio_zone_name" ))  return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id"  ))  return;
 
     gchar *audio_zone_name = Normaliser_chaine ( Json_get_string( request, "audio_zone_name" ) );

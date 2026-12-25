@@ -222,7 +222,7 @@
 /******************************************************************************************************************************/
  void IA_ASSISTANT_CHAT_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
-    if (Http_fail_if_has_not ( domain, (gchar *)path, msg, request, "message" )) return;
+    if (Http_fail_if_invalid_string ( domain, (gchar *)path, msg, request, "message" )) return;
     if (Http_fail_if_has_not ( domain, (gchar *)path, msg, request, "context" )) return;
 
     gchar *user_message = Json_get_string ( request, "message" );

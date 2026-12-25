@@ -134,8 +134,8 @@
 /* Sortie : neant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_CONFIG_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_classe" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "version" ))       return;
+  { if (Http_fail_if_invalid_string ( domain, path, msg, request, "agent_classe" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "version" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "start_time" ))    return;
 
     gchar *agent_classe  = Json_get_string ( request, "agent_classe" );
@@ -561,9 +561,9 @@
 /* Sortie : reponse JSON HTTP indiquant le resultat de la creation                                                            */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_MONO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -578,9 +578,9 @@
 /* Sortie : reponse JSON HTTP indiquant le resultat de la creation                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_BI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -596,10 +596,10 @@
 /* Sortie : reponse JSON HTTP indiquant le resultat de la creation                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_AI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
@@ -618,10 +618,10 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_AO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
 
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
@@ -640,9 +640,9 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_DI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
 
@@ -657,10 +657,10 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_CI_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))          return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "unite" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))      return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
@@ -677,9 +677,9 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_WATCHDOG_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
 
@@ -693,9 +693,9 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_HORLOGE_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );
 
@@ -709,9 +709,9 @@
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void RUN_AGENT_ADD_DO_request_post ( struct DOMAIN *domain, gchar *path, struct ABLS_HEADERS *abls_headers, SoupServerMessage *msg, JsonNode *request )
-  { if (Http_fail_if_has_not ( domain, path, msg, request, "agent_acronyme" )) return;
+  {
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "agent_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "mono" )) return;
     gchar *agent_acronyme = Json_get_string ( request, "agent_acronyme" );
     gchar *description    = Json_get_string ( request, "description" );

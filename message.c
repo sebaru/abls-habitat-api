@@ -142,8 +142,8 @@
 
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "rate_limit" ))       return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_libelle" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "audio_zone_name" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "audio_libelle" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "audio_zone_name" ))  return;
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_sms" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "notif_chat" )) return;

@@ -514,9 +514,13 @@ for add_route in mono bi; do
     assert_http_status 400 "Agent ${mnemo_class} requires agent_acronyme"
     RESPONSE=$(api_call_agent POST "/run/agent/add/${add_route}" \
         "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
+        '{"agent_acronyme":123,"description":"Invalid acronym type"}')
+    assert_http_status 400 "Agent ${mnemo_class} rejects non-string agent_acronyme"
+    RESPONSE=$(api_call_agent POST "/run/agent/add/${add_route}" \
+        "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" \
         "{\"agent_acronyme\":\"${mnemo_acronyme}\"}")
     assert_http_status 400 "Agent ${mnemo_class} requires description"
-    assert_db_field "${mnemo_table}" libelle "Updated ${mnemo_class} test" "Invalid ${mnemo_class} request leaves description unchanged" "${mnemo_where}"
+    assert_db_field "${mnemo_table}" libelle "Updated ${mnemo_class} test" "Invalid ${mnemo_class} requests leave description unchanged" "${mnemo_where}"
 
     db_domain_query "DELETE FROM ${mnemo_table} WHERE ${mnemo_where};" >/dev/null
 done

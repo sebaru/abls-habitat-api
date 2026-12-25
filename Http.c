@@ -316,7 +316,9 @@
 /* Sortie: TRUE si le parametre n'est pas un acronyme valide                                                                  */
 /******************************************************************************************************************************/
  gboolean Http_fail_if_invalid_acronyme ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
-  { if (request && String_is_valid_acronyme ( Json_get_string ( request, name ) )) return(FALSE);
+  { gboolean valid;
+    gchar *acronyme = Json_check_and_get_string ( request, name, &valid );
+    if (valid && String_is_valid_acronyme ( acronyme )) return(FALSE);
     gchar chaine[80];
     gchar *domain_uuid = (domain ? domain->uuid : "master");
     g_snprintf ( chaine, sizeof(chaine), "%s is not a valid acronyme", name );
@@ -330,12 +332,30 @@
 /* Sortie: TRUE si le parametre n'est pas un tech_id valide                                                                   */
 /******************************************************************************************************************************/
  gboolean Http_fail_if_invalid_tech_id ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
-  { if (request && String_is_valid_tech_id ( Json_get_string ( request, name ) )) return(FALSE);
+  { gboolean valid;
+    gchar *tech_id = Json_check_and_get_string ( request, name, &valid );
+    if (valid && String_is_valid_tech_id ( tech_id )) return(FALSE);
     gchar chaine[80];
     gchar *domain_uuid = (domain ? domain->uuid : "master");
     g_snprintf ( chaine, sizeof(chaine), "%s is not a valid tech ID", name );
     Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, chaine, NULL );
     Info ( __func__, "http", domain_uuid, LOG_ERR, "%s: %s is not a valid tech ID", path, name );
+    return(TRUE);
+  }
+/******************************************************************************************************************************/
+/* Http_fail_if_invalid_string: Vérifie que le paramètre 'name' est une chaîne JSON UTF-8 valide                              */
+/* Entrées: le domain, le path, le msg libsoup, la requete, le nom du parametre                                               */
+/* Sortie: TRUE si le parametre n'est pas une chaîne valide                                                                  */
+/******************************************************************************************************************************/
+ gboolean Http_fail_if_invalid_string ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
+  { gboolean valid;
+    Json_check_and_get_string ( request, name, &valid );
+    if (valid) return(FALSE);
+    gchar chaine[80];
+    gchar *domain_uuid = (domain ? domain->uuid : "master");
+    g_snprintf ( chaine, sizeof(chaine), "%s is not a valid string", name );
+    Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, chaine, NULL );
+    Info ( __func__, "http", domain_uuid, LOG_ERR, "%s: %s is not a valid string", path, name );
     return(TRUE);
   }
 /******************************************************************************************************************************/
@@ -360,7 +380,9 @@
 /* Sortie: TRUE si le parametre n'est pas un UUID valide                                                                      */
 /******************************************************************************************************************************/
  gboolean Http_fail_if_invalid_uuid ( struct DOMAIN *domain, gchar *path, SoupServerMessage *msg, JsonNode *request, gchar *name )
-  { if (request && UUID_is_valid ( Json_get_string ( request, name ) )) return(FALSE);
+  { gboolean valid;
+    gchar *uuid = Json_check_and_get_string ( request, name, &valid );
+    if (valid && UUID_is_valid ( uuid )) return(FALSE);
     gchar chaine[80];
     gchar *domain_uuid = (domain ? domain->uuid : "master");
     g_snprintf ( chaine, sizeof(chaine), "%s is not a valid UUID", name );

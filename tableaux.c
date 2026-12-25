@@ -41,10 +41,10 @@
     Http_print_request ( domain, token, path );
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "titre" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "titre" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "mode" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "periode" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "periode" )) return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "period_lock" )) return;
 
     gboolean retour       = FALSE;
@@ -140,7 +140,7 @@
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "tableau_id" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "tableau_id" )) return;
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     JsonNode *RootNode = Http_json_node_create (msg);
@@ -200,8 +200,8 @@
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "tableau_map_id" )) return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "color" ))          return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "methode" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "color" ))          return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "methode" ))        return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "multi" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "offset" ))         return;
 

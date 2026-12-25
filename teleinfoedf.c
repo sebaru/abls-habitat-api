@@ -97,9 +97,9 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "port" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "port" ))           return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "standard" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 
@@ -193,9 +193,9 @@ finish_add:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "port" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "port" ))           return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "standard" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 

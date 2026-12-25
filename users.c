@@ -353,8 +353,8 @@ end_user:
     struct DOMAIN *master = DOMAIN_tree_get ("master");
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "friend_email")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "friend_level")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "friend_email")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "friend_level")) return;
 
     if (!strcasecmp ( Json_get_string ( token, "email" ), Json_get_string ( request, "friend_email" ) ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Could not invite yourself", NULL ); return; }

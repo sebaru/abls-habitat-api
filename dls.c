@@ -568,8 +568,6 @@ end:
  void DLS_RENAME_BIT_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "old_acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "new_acronyme" )) return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
@@ -632,9 +630,9 @@ end:
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "name" ))      return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "shortname" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "package" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "name" ))      return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "shortname" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "package" ))   return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
@@ -680,9 +678,9 @@ end:
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "syn_id" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "name" ))      return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "shortname" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "package" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "name" ))      return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "shortname" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "package" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "dls_id" ))    return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
 
@@ -767,7 +765,7 @@ end:
     Http_print_request ( domain, token, path );
     gint user_access_level = Json_get_int ( token, "access_level" );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "classe" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "classe" ))  return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, url_param, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( url_param, "tech_id" );
     gchar *classe = Json_get_string ( url_param, "classe" );                            /* Récupération de la classe demandée */

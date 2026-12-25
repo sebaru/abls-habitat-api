@@ -102,6 +102,16 @@ else
 fi
 
 # =============================================================================
+# TEST: Champ chaîne avec un type JSON invalide
+# =============================================================================
+log_info "Test: POST /camera/add avec un nom non chaîne → 400"
+api_call_capture POST /camera/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"name":123}'
+assert_http_status 400 "POST /camera/add refuse un nom non chaîne"
+assert_json_field "${RESPONSE}" "api_error" "name is not a valid string" \
+    "POST /camera/add identifie le champ chaîne invalide"
+
+# =============================================================================
 # TEST: Nom de caméra en doublon - contrainte UNIQUE
 # =============================================================================
 log_info "Test: POST /camera/add avec un nom existant → erreur"

@@ -76,7 +76,7 @@
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))   return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))   return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 
@@ -163,7 +163,7 @@ finish_add:
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))   return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))   return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
 
@@ -224,7 +224,7 @@ finish_set:
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "classe"  )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "classe"  )) return;
 
     gchar *classe = Json_get_string ( url_param, "classe" );
     if (strcasecmp ( classe, "IO" ))
@@ -254,7 +254,7 @@ finish_set:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "gpiod_io_id"    )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description"    )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description"    )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "mode_inout"     )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "mode_activelow" )) return;
 

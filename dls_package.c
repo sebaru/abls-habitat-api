@@ -61,7 +61,7 @@
     Http_print_request ( domain, token, path );
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "name" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "name" )) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -137,7 +137,7 @@
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "dls_package_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "sourcecode" ))     return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "sourcecode" ))     return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
@@ -165,8 +165,8 @@
     Http_print_request ( domain, token, path );
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "name" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "name" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" )) return;
 
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;

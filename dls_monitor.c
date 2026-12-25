@@ -88,7 +88,7 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "watcher_id" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "watcher_id" )) return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 
     gchar *tech_id    = Json_get_string ( request, "tech_id" );

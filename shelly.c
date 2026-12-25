@@ -82,9 +82,9 @@
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))         return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))            return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "string_id" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))            return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))         return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "string_id" ))           return;
 
     gchar *agent_tech_id = Json_get_string ( request, "agent_tech_id" );
     gchar *server_uuid         = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );
@@ -178,9 +178,9 @@ finish_add:
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))         return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))            return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "string_id" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))            return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))         return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "string_id" ))           return;
 
     gchar *agent_tech_id = Json_get_string ( request, "agent_tech_id" );
     gchar *server_uuid         = Normaliser_chaine ( Json_get_string( request, "server_uuid" ) );

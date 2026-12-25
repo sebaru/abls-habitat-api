@@ -94,8 +94,8 @@
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))            return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))         return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))            return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))         return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "watchdog" ))            return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -191,8 +191,8 @@ finish_add:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))         return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))            return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))         return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))            return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))         return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "watchdog" ))            return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -335,11 +335,11 @@ finish_set:
     if (Http_fail_if_has_not ( domain, path, msg, request, "min" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "max" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "unite" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "type_borne" ))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "borne" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "ea" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "borne" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "ea" ))           return;
 
     gint   modbus_ai_id = Json_get_int( request, "modbus_ai_id" );
     gint   archivage    = Json_get_int( request, "archivage" );
@@ -385,11 +385,11 @@ finish_set:
     if (Http_fail_if_has_not ( domain, path, msg, request, "min" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "max" ))          return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "unite" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "unite" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "type_borne" ))   return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "borne" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "sa" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "borne" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "sa" ))           return;
 
     gint   modbus_ao_id = Json_get_int( request, "modbus_ao_id" );
     gint   archivage    = Json_get_int( request, "archivage" );
@@ -432,11 +432,11 @@ finish_set:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "modbus_di_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))    return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "flip" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "borne" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "ed" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "borne" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "ed" ))           return;
 
     gint   modbus_di_id = Json_get_int( request, "modbus_di_id" );
     gboolean flip       = Json_get_bool( request, "flip" );
@@ -475,9 +475,9 @@ finish_set:
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "modbus_do_id" )) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "borne" ))        return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "sd" ))           return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "borne" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "sd" ))           return;
 
     gint   modbus_do_id = Json_get_int( request, "modbus_do_id" );
     gint   archivage    = Json_get_int( request, "archivage" );

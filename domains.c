@@ -3058,7 +3058,7 @@
 /******************************************************************************************************************************/
  void DOMAIN_TRANSFER_request_post ( JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_invalid_uuid ( NULL, path, msg, request, "domain_uuid")) return;
-    if (Http_fail_if_has_not ( NULL, path, msg, request, "new_owner_email"))    return;
+    if (Http_fail_if_invalid_string ( NULL, path, msg, request, "new_owner_email"))    return;
 
     gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
     struct DOMAIN *target_domain = DOMAIN_tree_get ( domain_uuid );
@@ -3159,7 +3159,7 @@
 /******************************************************************************************************************************/
  void DOMAIN_SET_IMAGE_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "domain_uuid")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "image"))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "image"))       return;
 
     gchar *domain_uuid    = Json_get_string ( request, "domain_uuid" );
     struct DOMAIN *target_domain = DOMAIN_tree_get ( domain_uuid );

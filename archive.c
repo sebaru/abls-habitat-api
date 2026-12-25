@@ -71,7 +71,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "tablename")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "tablename")) return;
     gchar *tablename_src = Json_get_string ( request, "tablename" );
     if (!g_str_has_prefix ( tablename_src, "histo_bit_" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "tablename is wrong", NULL ); return; }
@@ -133,7 +133,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "partname")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "partname")) return;
     gchar *partname_src = Json_get_string ( request, "partname" );
     if (!g_str_has_prefix ( partname_src, "p_" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "partname is wrong", NULL ); return; }
@@ -413,7 +413,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "period"))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "period"))  return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "courbes")) return;
 
 /************************************************ Check Periode ***************************************************************/

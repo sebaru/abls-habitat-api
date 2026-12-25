@@ -57,7 +57,7 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "name")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "name")) return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
@@ -96,8 +96,8 @@
   { if (!Http_is_authorized ( domain, token, path, msg, 8 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "name")) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "url")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "name")) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "url")) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "access_level")) return;
     if (Http_fail_if_invalid_bool ( domain, path, msg, request, "enable" )) return;
 

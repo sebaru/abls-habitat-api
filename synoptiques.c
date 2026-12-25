@@ -124,7 +124,7 @@
  void SYNOPTIQUE_ACK_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   {
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, request, "syn_page" ))  return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "syn_page" ))  return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
@@ -411,11 +411,11 @@
        return;
      }
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "libelle" ))      return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "page" ))         return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "libelle" ))      return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "page" ))         return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "parent_id" ))    return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "access_level" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "image" ))        return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "image" ))        return;
 
     gint access_level = Json_get_int ( request, "access_level" );
     if (access_level>user_access_level)
@@ -529,8 +529,8 @@ end:
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "page" ))      return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "direction" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "page" ))      return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "direction" )) return;
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
@@ -682,7 +682,7 @@ end:
   {
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
-    if (Http_fail_if_has_not ( domain, path, msg, url_param, "page" )) return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, url_param, "page" )) return;
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     JsonNode *RootNode = Http_json_node_create (msg);

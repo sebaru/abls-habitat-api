@@ -119,9 +119,9 @@
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))       return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "password" ))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "password" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "serial" ))         return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -217,9 +217,9 @@ finish_add:
 
     if (Http_fail_if_invalid_uuid ( domain, path, msg, request, "server_uuid" ))    return;
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" ))  return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "hostname" ))       return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "password" ))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "hostname" ))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))    return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "password" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "serial" ))         return;
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
@@ -344,9 +344,9 @@ finish_set:
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_has_not ( domain, path, msg, request, "phidget_io_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "capteur" ))       return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "capteur" ))       return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "intervalle" ))    return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "description" ))   return;
+    if (Http_fail_if_invalid_string ( domain, path, msg, request, "description" ))   return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "archivage" ))     return;
 
     gchar *capteur = Json_get_string( request, "capteur" );
