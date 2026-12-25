@@ -333,6 +333,21 @@ fi
 # Nettoyage
 db_query "DELETE FROM users_invite WHERE email='invite-test@test.abls-habitat.fr' AND domain_uuid='${TEST_DOMAIN_UUID}';" master >/dev/null 2>&1 || true
 
+log_info "Test: POST /user/invite - friend_level doit être un entier JSON"
+INVALID_LEVEL_EMAIL="invite-invalid-level@test.abls-habitat.fr"
+db_query "DELETE FROM users_invite WHERE email='${INVALID_LEVEL_EMAIL}' AND domain_uuid='${TEST_DOMAIN_UUID}';" master >/dev/null 2>&1 || true
+RESPONSE=$(api_call POST /user/invite "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"friend_email\":\"${INVALID_LEVEL_EMAIL}\",\"friend_level\":\"6\"}")
+assert_http_status 400 "POST /user/invite refuse friend_level chaîne → HTTP 400"
+INVALID_LEVEL_INVITES=$(db_query "SELECT COUNT(*) FROM users_invite WHERE email='${INVALID_LEVEL_EMAIL}' AND domain_uuid='${TEST_DOMAIN_UUID}';" master)
+_test_start
+if [[ "${INVALID_LEVEL_INVITES}" == "0" ]]; then
+    _test_pass "POST /user/invite invalide ne crée pas d'invitation"
+else
+    _test_fail "POST /user/invite invalide a créé une invitation" \
+        "nombre d'invitations=${INVALID_LEVEL_INVITES}"
+fi
+
 log_info "Test: POST /user/invite - readonly (accès insuffisant)"
 RESPONSE=$(api_call POST /user/invite "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"friend_email":"invite-fail@test.abls-habitat.fr","friend_level":6}')

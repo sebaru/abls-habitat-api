@@ -354,7 +354,7 @@ end_user:
     gint user_access_level = Json_get_int ( token, "access_level" );
 
     if (Http_fail_if_invalid_string ( domain, path, msg, request, "friend_email")) return;
-    if (Http_fail_if_invalid_string ( domain, path, msg, request, "friend_level")) return;
+    if (Http_fail_if_invalid_int ( domain, path, msg, request, "friend_level")) return;
 
     if (!strcasecmp ( Json_get_string ( token, "email" ), Json_get_string ( request, "friend_email" ) ))
      { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Could not invite yourself", NULL ); return; }
@@ -377,7 +377,7 @@ end_user:
     g_free(email);
     if (!retour) { Http_Send_json_response ( msg, retour, master->mysql_last_error, NULL ); return; }
     Audit_log ( domain, token, "USER", "Invite '%s' with level %d'",
-                Json_get_string ( request, "friend_email" ), Json_get_string ( request, "friend_level" ) );
+                Json_get_string ( request, "friend_email" ), friend_level );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "User invited", NULL );
   }
 /******************************************************************************************************************************/
