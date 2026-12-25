@@ -180,7 +180,7 @@ finish_add:
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/
-/* MODBUS_SET_request_post: Modifie un agent modbus existant                                                                 */
+/* MODBUS_SET_request_post: Modifie l'agent; apres commit, STOP ancien serveur si migration puis RESTART destination           */
 /* Entrée: Les paramètres libsoup                                                                                            */
 /* Sortie: néant                                                                                                             */
 /******************************************************************************************************************************/
@@ -216,14 +216,19 @@ finish_add:
     gboolean commit = FALSE;
     guint status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
     gchar *error = "Database error";
+    JsonNode *updated = NULL;
     if (!existing) { error = "Memory error"; goto finish_set; }
     slot = DB_Transaction_begin ( domain );
     if (slot < 0) { error = "Cannot start transaction"; goto finish_set; }
     if (!DB_Transaction_Read ( domain, slot, existing, NULL,
-                               "SELECT agent_tech_id FROM agent_modbus WHERE agent_tech_id=UPPER('%s') FOR UPDATE",
+                               "SELECT agent_tech_id, server_uuid, description FROM agent_modbus WHERE agent_tech_id=UPPER('%s') FOR UPDATE",
                                request_id )) goto finish_set;
     if (!Json_has_member ( existing, "agent_tech_id" ))
      { status = SOUP_STATUS_NOT_FOUND; error = "Agent not found"; goto finish_set; }
+    status = AGENT_prepare_config_restart ( domain, slot, existing, request, "modbus", &updated );
+    if (status != SOUP_STATUS_OK)
+     { error = "Cannot prepare restart: destination or owner server unavailable"; goto finish_set; }
+    status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
     if (!DB_Transaction_Write ( domain, slot, "UPDATE agent_modbus SET server_uuid='%s', hostname='%s', "
                         "description='%s', watchdog='%d' WHERE agent_tech_id=UPPER('%s')",
                         server_uuid, hostname, description, watchdog, Json_get_string ( request, "agent_tech_id" ) )) goto finish_set;
@@ -234,9 +239,13 @@ finish_set:
        status = SOUP_STATUS_INTERNAL_SERVER_ERROR; commit = FALSE; DB_Cache_invalidate ( domain );
      }
     else if (commit) DB_Cache_invalidate ( domain );
+    gboolean published = commit && AGENT_send_config_restart ( domain, existing, updated );
     if (existing) Json_unref ( existing );
+    if (updated) Json_unref ( updated );
     if (!commit) Http_Send_json_response ( msg, status, error, NULL );
-    retour = commit;
+    else if (!published) Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR,
+                                                  "Configuration saved; MQTT commands could not all be published", NULL );
+    retour = commit && published;
 
     g_free(server_uuid);
     g_free(hostname);
@@ -247,7 +256,6 @@ finish_set:
     Audit_log ( domain, token, "MODBUS", "Modbus thread configured: agent=%s, hostname=%s",
                 Json_get_string( request, "agent_tech_id" ),
                 Json_get_string( request, "hostname" ) );
-    AGENT_send_restart_request ( domain, Json_get_string ( request, "agent_tech_id" ) );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/

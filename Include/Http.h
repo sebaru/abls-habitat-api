@@ -132,6 +132,9 @@
  extern void AGENT_UPGRADE_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern JsonNode *AGENT_get_config ( struct DOMAIN *domain, gchar *agent_tech_id );
  extern void AGENT_send_restart_request ( struct DOMAIN *domain, gchar *agent_tech_id );
+ extern guint AGENT_prepare_config_restart ( struct DOMAIN *domain, gint slot, JsonNode *existing, JsonNode *request,
+                                            gchar *classe, JsonNode **updated );
+ extern gboolean AGENT_send_config_restart ( struct DOMAIN *domain, JsonNode *existing, JsonNode *updated );
  extern gchar *AGENT_get_classe ( struct DOMAIN *domain, gchar *agent_tech_id );
  extern void AGENT_LIST_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param );
  extern void AGENT_GET_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param );
@@ -330,7 +333,7 @@
  extern void Audit_log ( struct DOMAIN *domain, JsonNode *token, gchar *classe, gchar *format, ... );
  extern void AUDIT_LOG_LIST_request_get ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *url_param );
 
- extern void MQTT_Send_to_domain ( struct DOMAIN *domain, JsonNode *node, gchar *topic_fmt, ... );
+ extern gboolean MQTT_Send_to_domain ( struct DOMAIN *domain, JsonNode *node, gchar *topic_fmt, ... );
  extern void MQTT_Send_to_browsers ( struct DOMAIN *domain, gchar *dest, gchar *tag, JsonNode *node );
  extern void MQTT_Allow_one_domain ( struct DOMAIN *domain );
  extern gboolean MQTT_Allow_one_domain_by_tree ( gpointer key, gpointer value, gpointer data );

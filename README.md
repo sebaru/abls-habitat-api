@@ -33,6 +33,14 @@ API returns HTTP 500 and the agent and plugin remain present.
 
 `POST /<class>/set` only updates an existing agent, returning HTTP 404 when it
 does not exist. It does not create, update or recompile the associated plugin.
+The destination server must exist. After a successful commit, a server change
+publishes `AGENT/<old-server>/STOP/<agent>` followed by
+`AGENT/<new-server>/RESTART/<agent>` using the respective configurations.
+Without a server change, only `RESTART` is published. No command is sent after
+a rollback or an uncertain commit. If MQTT rejects a publication locally,
+HTTP 500 reports that the configuration remains saved; a rejected `STOP`
+prevents the subsequent `RESTART`. Publication order does not acknowledge
+that the old process has actually stopped.
 Deploy the updated API and console together: creation through `/set` is no
 longer supported.
 

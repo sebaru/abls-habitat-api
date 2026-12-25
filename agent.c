@@ -129,6 +129,49 @@
     Json_unref ( Agent_node );
   }
 /******************************************************************************************************************************/
+/* AGENT_prepare_config_restart: Prepare les configurations MQTT avant modification transactionnelle                        */
+/* Entrees: domaine, slot, ancienne ligne verrouillee, requete, classe et node de destination a allouer                      */
+/* Sortie: statut HTTP; les nodes restent a liberer par l'appelant, aucune commande n'est publiee                            */
+/******************************************************************************************************************************/
+ guint AGENT_prepare_config_restart ( struct DOMAIN *domain, gint slot, JsonNode *existing, JsonNode *request,
+                                     gchar *classe, JsonNode **updated )
+  { *updated = Json_create();
+    if (!*updated) return(SOUP_STATUS_INTERNAL_SERVER_ERROR);
+    if (!DB_Transaction_Read ( domain, slot, *updated, NULL,
+                               "SELECT server_uuid, agent_tech_id AS server_tech_id FROM agent_server "
+                               "WHERE server_uuid='%s' LOCK IN SHARE MODE", Json_get_string ( request, "server_uuid" ) ))
+       return(SOUP_STATUS_INTERNAL_SERVER_ERROR);
+    if (!Json_has_member ( *updated, "server_tech_id" )) return(SOUP_STATUS_NOT_FOUND);
+
+    if (!DB_Transaction_Read ( domain, slot, existing, NULL,
+                               "SELECT agent_tech_id AS server_tech_id FROM agent_server "
+                               "WHERE server_uuid='%s' LOCK IN SHARE MODE", Json_get_string ( existing, "server_uuid" ) ))
+       return(SOUP_STATUS_INTERNAL_SERVER_ERROR);
+    if (!Json_has_member ( existing, "server_tech_id" ))
+     { Info ( __func__, "agent", domain->uuid, LOG_ERR, "Owner server missing for '%s'", Json_get_string ( existing, "agent_tech_id" ) );
+       return(SOUP_STATUS_CONFLICT);
+     }
+    Json_add_string ( existing, "agent_classe", classe );
+    Json_add_string ( *updated, "agent_classe", classe );
+    Json_add_string ( *updated, "agent_tech_id", Json_get_string ( existing, "agent_tech_id" ) );
+    Json_add_string ( *updated, "description", Json_get_string ( request, "description" ) );
+    return(SOUP_STATUS_OK);
+  }
+/******************************************************************************************************************************/
+/* AGENT_send_config_restart: Publie STOP a l'ancien serveur si migration, puis RESTART au serveur destination               */
+/* Entrees: domaine et configurations preparees avant un commit reussi                                                       */
+/* Sortie: TRUE si les publications sont acceptees localement; FALSE interrompt la sequence sans annuler le commit           */
+/******************************************************************************************************************************/
+ gboolean AGENT_send_config_restart ( struct DOMAIN *domain, JsonNode *existing, JsonNode *updated )
+  { if (g_ascii_strcasecmp ( Json_get_string ( existing, "server_uuid" ), Json_get_string ( updated, "server_uuid" ) ))
+     { if (!MQTT_Send_to_domain ( domain, existing, "AGENT/%s/STOP/%s",
+                                 Json_get_string ( existing, "server_tech_id" ), Json_get_string ( existing, "agent_tech_id" ) ))
+          return(FALSE);
+     }
+    return MQTT_Send_to_domain ( domain, updated, "AGENT/%s/RESTART/%s",
+                                Json_get_string ( updated, "server_tech_id" ), Json_get_string ( updated, "agent_tech_id" ) );
+  }
+/******************************************************************************************************************************/
 /* RUN_AGENT_CONFIG_request_post: Donne la config d'un agent lors de son demarrage                                            */
 /* Entrees: les elements libsoup                                                                                              */
 /* Sortie : neant                                                                                                             */

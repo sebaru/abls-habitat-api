@@ -239,12 +239,15 @@ end:
      }
   }
 /******************************************************************************************************************************/
-/* Mqtt_Send_to_domain: Envoie un message mqtt a un domain                                                                    */
-/* Entrée: la structure MQTT, le topic, le node                                                                               */
-/* Sortie: néant                                                                                                              */
+/* MQTT_Send_to_domain: Publie un message MQTT vers un domaine                                                               */
+/* Entrees: le domaine, le node optionnel, le format du topic et ses arguments                                               */
+/* Sortie: TRUE si la publication est acceptee localement, FALSE avec journalisation en cas d'erreur                         */
 /******************************************************************************************************************************/
- void MQTT_Send_to_domain ( struct DOMAIN *domain, JsonNode *node, gchar *topic_fmt, ... )
-  { if (! (domain && Global.MQTT_session && topic_fmt) ) return;
+ gboolean MQTT_Send_to_domain ( struct DOMAIN *domain, JsonNode *node, gchar *topic_fmt, ... )
+  { if (! (domain && Global.MQTT_session && topic_fmt) )
+     { Info ( __func__, "mqtt", domain ? domain->uuid : NULL, LOG_ERR, "Unable to publish: invalid domain, session or topic" );
+       return(FALSE);
+     }
     gchar topic[512];
     gchar full_topic[512];
     va_list args;
@@ -253,16 +256,19 @@ end:
     va_end ( args );
     g_snprintf ( full_topic, sizeof(full_topic), "%s/%s", Json_get_string ( domain->config, "domain_uuid" ), topic );
 
-    if (!node)
-     { mosquitto_publish( Global.MQTT_session, NULL, full_topic, 0, NULL, Json_get_int ( Global.config, "mqtt_qos" ), FALSE );
-       return;
+    gchar *buffer = node ? Json_to_string ( node ) : NULL;
+    if (node && !buffer)
+     { Info ( __func__, "mqtt", domain->uuid, LOG_ERR, "Unable to serialize message for '%s'", full_topic );
+       return(FALSE);
      }
-
-    gchar *buffer = Json_to_string ( node );
-    if (buffer)
-     { mosquitto_publish( Global.MQTT_session, NULL, full_topic, strlen(buffer), buffer, Json_get_int ( Global.config, "mqtt_qos" ), FALSE );
-       g_free(buffer);
+    gint result = mosquitto_publish ( Global.MQTT_session, NULL, full_topic, buffer ? strlen(buffer) : 0,
+                                     buffer, Json_get_int ( Global.config, "mqtt_qos" ), FALSE );
+    g_free(buffer);
+    if (result != MOSQ_ERR_SUCCESS)
+     { Info ( __func__, "mqtt", domain->uuid, LOG_ERR, "Publication to '%s' failed: %s", full_topic, mosquitto_strerror(result) );
+       return(FALSE);
      }
+    return(TRUE);
   }
 /******************************************************************************************************************************/
 /* Mqtt_Allow_pattern_for: souscrit à un pattern pour le domain et suffixe en parametre                                       */

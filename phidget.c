@@ -205,7 +205,7 @@ finish_add:
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/
-/* PHIDGET_SET_request_post: Modifie un agent phidget existant                                                               */
+/* PHIDGET_SET_request_post: Modifie l'agent; apres commit, STOP ancien serveur si migration puis RESTART destination          */
 /* Entrée: Les paramètres libsoup                                                                                            */
 /* Sortie: néant                                                                                                             */
 /******************************************************************************************************************************/
@@ -245,14 +245,19 @@ finish_add:
     gboolean commit = FALSE;
     guint status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
     gchar *error = "Database error";
+    JsonNode *updated = NULL;
     if (!existing) { error = "Memory error"; goto finish_set; }
     slot = DB_Transaction_begin ( domain );
     if (slot < 0) { error = "Cannot start transaction"; goto finish_set; }
     if (!DB_Transaction_Read ( domain, slot, existing, NULL,
-                               "SELECT agent_tech_id FROM agent_phidget WHERE agent_tech_id=UPPER('%s') FOR UPDATE",
+                               "SELECT agent_tech_id, server_uuid, description FROM agent_phidget WHERE agent_tech_id=UPPER('%s') FOR UPDATE",
                                request_id )) goto finish_set;
     if (!Json_has_member ( existing, "agent_tech_id" ))
      { status = SOUP_STATUS_NOT_FOUND; error = "Agent not found"; goto finish_set; }
+    status = AGENT_prepare_config_restart ( domain, slot, existing, request, "phidget", &updated );
+    if (status != SOUP_STATUS_OK)
+     { error = "Cannot prepare restart: destination or owner server unavailable"; goto finish_set; }
+    status = SOUP_STATUS_INTERNAL_SERVER_ERROR;
     if (!DB_Transaction_Write ( domain, slot, "UPDATE agent_phidget SET server_uuid='%s', hostname='%s', description='%s', "
                         "password='%s', serial='%d' WHERE agent_tech_id=UPPER('%s')",
                         server_uuid_safe, hostname_safe, description_safe, password_safe, serial, Json_get_string ( request, "agent_tech_id" ) )) goto finish_set;
@@ -263,9 +268,13 @@ finish_set:
        status = SOUP_STATUS_INTERNAL_SERVER_ERROR; commit = FALSE; DB_Cache_invalidate ( domain );
      }
     else if (commit) DB_Cache_invalidate ( domain );
+    gboolean published = commit && AGENT_send_config_restart ( domain, existing, updated );
     if (existing) Json_unref ( existing );
+    if (updated) Json_unref ( updated );
     if (!commit) Http_Send_json_response ( msg, status, error, NULL );
-    retour = commit;
+    else if (!published) Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR,
+                                                  "Configuration saved; MQTT commands could not all be published", NULL );
+    retour = commit && published;
 
     g_free(server_uuid_safe);
     g_free(hostname_safe);
@@ -276,7 +285,6 @@ finish_set:
 
     Audit_log ( domain, token, "PHIDGET", "Phidget thread configured: agent=%s, description=%s, hostname=%s, serial=%d",
                 Json_get_string( request, "agent_tech_id" ), Json_get_string( request, "description" ), Json_get_string( request, "hostname" ), serial );
-    AGENT_send_restart_request ( domain, agent_tech_id );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Thread changed", NULL );
   }
 /******************************************************************************************************************************/

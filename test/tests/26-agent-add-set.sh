@@ -9,6 +9,24 @@ log_suite "Suite 26 - Création et modification des agents"
 ADMIN_TOKEN=$(make_admin_token)
 READONLY_TOKEN=$(make_readonly_token)
 
+_test_start
+if (
+    TEST_BINARY=$(mktemp "${TMPDIR:-/tmp}/abls-migration-test.XXXXXX") || exit 1
+    trap 'rm -f "${TEST_BINARY}"' EXIT
+    gcc -g -ffunction-sections -fdata-sections -Wno-discarded-qualifiers \
+        -I"${SCRIPT_DIR}/../../Include" \
+        $(pkg-config --cflags abls-libs libsoup-3.0 json-glib-1.0 libmemcached libmosquitto openssl libjwt) \
+        $(mariadb_config --cflags) \
+        "${SCRIPT_DIR}/../../agent.c" "${SCRIPT_DIR}/../../mqtt.c" "${SCRIPT_DIR}/../agent-migration.c" \
+        -Wl,--gc-sections -Wl,--wrap=mosquitto_publish \
+        $(pkg-config --libs abls-libs libsoup-3.0 json-glib-1.0 libmosquitto) -o "${TEST_BINARY}" &&
+        timeout 15s "${TEST_BINARY}"
+); then
+    _test_pass "Migration MQTT: ordre, payloads et interruption après rejet local"
+else
+    _test_fail "Migration MQTT isolée" "Échec de compilation ou du test"
+fi
+
 trap mqtt_capture_cleanup EXIT
 if ! command -v mosquitto_sub >/dev/null || ! command -v stdbuf >/dev/null; then
     _test_start
@@ -123,6 +141,20 @@ for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; 
     assert_http_status 403 "${classe}/set refuse un accès insuffisant"
     mqtt_capture_assert "${classe}/set refusé ne publie aucune commande" '[]'
     assert_db_field "agent_${classe}" server_uuid "${NEW_SERVER_UUID}" "${classe}/set refusé conserve le serveur" "agent_tech_id='${tech_id}'"
+
+    missing_server=$(echo "${changed}" | jq -c '.server_uuid = "ffffffff-0000-0000-0000-000000000099"')
+    mqtt_capture_start "${tech_id}" || { print_suite_summary "Suite 26 - Création et modification des agents"; exit 1; }
+    RESPONSE=$(api_call POST "/${classe}/set" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${missing_server}")
+    assert_http_status 404 "${classe}/set refuse un serveur inexistant"
+    mqtt_capture_assert "${classe}/set serveur inexistant ne publie aucune commande" '[]'
+    assert_db_field "agent_${classe}" server_uuid "${NEW_SERVER_UUID}" "${classe}/set serveur inexistant conserve la configuration" "agent_tech_id='${tech_id}'"
+
+    mqtt_capture_start "${tech_id}" || { print_suite_summary "Suite 26 - Création et modification des agents"; exit 1; }
+    RESPONSE=$(api_call POST "/${classe}/set" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${changed}")
+    assert_http_status 200 "${classe}/set migre vers le serveur initial"
+    stop_new=$(mqtt_expected_command "${NEW_SERVER}" STOP "${tech_id}" "${classe}" "${NEW_SERVER_UUID}")
+    mqtt_capture_assert "${classe}/set migration retour publie STOP puis RESTART" "[${stop_new},${expected}]"
+    assert_db_field "agent_${classe}" server_uuid "${TEST_AGENT_UUID}" "${classe}/set restaure le serveur initial" "agent_tech_id='${tech_id}'"
 done
 
 payload=$(jq -cn --arg server "${TEST_AGENT_UUID}" \
@@ -145,6 +177,14 @@ payload=$(jq -cn --arg server "${TEST_AGENT_UUID}" \
 RESPONSE=$(api_call POST /modbus/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${payload}")
 assert_http_status 500 "Une erreur SQL annule la création"
 assert_db_count dls 0 "L'erreur SQL annule aussi le plugin" "tech_id='ADD_ROLLBACK'"
+
+# Un UPDATE refuse par SQL ne doit publier ni STOP ni RESTART.
+mqtt_capture_start ADD_MODBUS || { print_suite_summary "Suite 26 - Création et modification des agents"; exit 1; }
+RESPONSE=$(api_call POST /modbus/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"server_uuid\":\"${NEW_SERVER_UUID}\",\"agent_tech_id\":\"ADD_MODBUS\",\"description\":\"Rollback\",\"hostname\":\"192.168.1.200\",\"watchdog\":600}")
+assert_http_status 500 "Une erreur SQL annule la migration"
+mqtt_capture_assert "La migration annulée ne publie aucune commande" '[]'
+assert_db_field agent_modbus server_uuid "${TEST_AGENT_UUID}" "La migration annulée conserve le serveur initial" "agent_tech_id='ADD_MODBUS'"
 
 print_suite_summary "Suite 26 - Création et modification des agents"
 [[ ${TESTS_FAILED} -eq 0 ]]

@@ -50,9 +50,14 @@ Le dossier [tests/](tests/) contient une suite Bash par catégorie. Les catégor
 | [tests/23-dls-compil-pool.sh](tests/23-dls-compil-pool.sh) | Pool de compilation DLS, filtres et concurrence |
 | [tests/25-ia-ollama.sh](tests/25-ia-ollama.sh) | Assistant IA : contextes, actions, SSE, erreurs avant/après le flux, annulation et verrou Ollama |
 | [tests/26-database-cleanup.sh](tests/26-database-cleanup.sh) | Cycle de vie du nettoyage SQL détaché |
+| [tests/26-agent-add-set.sh](tests/26-agent-add-set.sh) | Création/modification des dix classes, commandes MQTT, migrations aller/retour et rollback |
 
 Les scripts partagent [lib/test-utils.sh](lib/test-utils.sh), tandis que [run-all-tests.sh](run-all-tests.sh) orchestre l’exécution de tous les fichiers `tests/*.sh` et écrit les rapports dans [results/](results/).
 La suite 26 compile un test isolé et nécessite les outils et bibliothèques de développement utilisés pour compiler l'API.
+La suite `26-agent-add-set.sh` compile également un test isolé des rejets MQTT
+locaux et nécessite `mosquitto_sub` et `stdbuf` pour capturer les commandes
+publiées. Elle vérifie l'ordre STOP ancien serveur puis RESTART destination,
+sans garantir l'arrêt effectif du processus sur l'ancien serveur.
 
 ## Démarrage rapide
 
