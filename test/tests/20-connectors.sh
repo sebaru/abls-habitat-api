@@ -339,9 +339,10 @@ assert_http_status 404 "GET /ups/get avec agent_tech_id inconnu → HTTP 404"
 # =============================================================================
 log_info "Test: POST /teleinfoedf/set - mise à jour connecteur TEST_TELEINFO"
 RESPONSE=$(api_call POST /teleinfoedf/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Téléinfo modifiée\",\"port\":\"/dev/ttyUSB0\",\"standard\":1}")
+    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Téléinfo modifiée\",\"port\":\"/dev/ttyUSB0\",\"standard\":true}")
 
 assert_http_status 200 "POST /teleinfoedf/set → HTTP 200"
+assert_db_field "agent_teleinfoedf" "standard" "1" "POST /teleinfoedf/set active le mode standard" "agent_tech_id='TEST_TELEINFO'"
 
 TELEINFO_DESC=$(db_domain_query \
     "SELECT description FROM agent_teleinfoedf WHERE agent_tech_id='TEST_TELEINFO' LIMIT 1;")
@@ -352,12 +353,21 @@ else
     _test_fail "POST /teleinfoedf/set: description non mise à jour en BD" "BD='${TELEINFO_DESC}'"
 fi
 
-api_call POST /teleinfoedf/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Téléinfo EDF de test\",\"port\":\"/dev/ttyUSB0\",\"standard\":0}" >/dev/null
+RESPONSE=$(api_call POST /teleinfoedf/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Invalide\",\"port\":\"/dev/ttyUSB0\",\"standard\":1}")
+assert_http_status 400 "POST /teleinfoedf/set refuse un mode non booléen"
+assert_db_field "agent_teleinfoedf" "description" "Téléinfo modifiée" "POST /teleinfoedf/set invalide conserve la description" "agent_tech_id='TEST_TELEINFO'"
+assert_db_field "agent_teleinfoedf" "standard" "1" "POST /teleinfoedf/set invalide conserve le mode" "agent_tech_id='TEST_TELEINFO'"
+
+RESPONSE=$(api_call POST /teleinfoedf/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Téléinfo EDF de test\",\"port\":\"/dev/ttyUSB0\",\"standard\":false}")
+assert_http_status 200 "POST /teleinfoedf/set restaure le mode historique"
+assert_db_field "agent_teleinfoedf" "standard" "0" "POST /teleinfoedf/set désactive le mode standard" "agent_tech_id='TEST_TELEINFO'"
+assert_db_field "agent_teleinfoedf" "description" "Téléinfo EDF de test" "POST /teleinfoedf/set restaure la description" "agent_tech_id='TEST_TELEINFO'"
 
 log_info "Test: POST /teleinfoedf/set - readonly (accès insuffisant)"
 RESPONSE=$(api_call POST /teleinfoedf/set "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Tentative\",\"port\":\"/dev/ttyUSB0\",\"standard\":0}")
+    "{\"server_uuid\":\"${TEST_AGENT_UUID}\",\"agent_tech_id\":\"TEST_TELEINFO\",\"description\":\"Tentative\",\"port\":\"/dev/ttyUSB0\",\"standard\":false}")
 assert_http_status 403 "POST /teleinfoedf/set readonly → HTTP 403"
 
 log_info "Test: GET /teleinfoedf/list"
