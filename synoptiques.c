@@ -299,43 +299,12 @@
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Syn saved", NULL );
   }
 /******************************************************************************************************************************/
-/* SYNOPTIQUE_Get_all_children: récupère les enfants du synoptique en parametre                                                      */
-/* Entrées: le syn_id du père                                                                                                 */
-/* Sortie : la liste des enfants                                                                                              */
-/******************************************************************************************************************************/
- static GSList *SYNOPTIQUE_Get_all_children ( struct DOMAIN *domain, gint syn_id )
-  { GSList *resultat = NULL;
-    JsonNode *RootNode = Json_create ();
-    if (!RootNode) { Info ( __func__, "synoptique", domain->uuid, LOG_ALERT, "Memory error for syn_id = '%d'", syn_id ); return(NULL); }
-
-    gboolean retour = DB_Read ( domain, RootNode, "children",
-                                "SELECT syn_id FROM syns WHERE parent_id = %d AND syn_id !=1 ", syn_id );
-    if (!retour)
-     { Info ( __func__, "synoptique", domain->uuid, LOG_ERR, "Database error for syn_id = '%d'", syn_id );
-       Json_unref ( RootNode );
-       return(NULL);
-     }
-
-    GList *Children = json_array_get_elements ( Json_get_array ( RootNode, "children" ) );
-    GList *child = Children;
-    while(child)
-     { JsonNode *element = child->data;
-       gint child_syn_id = Json_get_int ( element, "syn_id" );
-       resultat = g_slist_append ( resultat, GINT_TO_POINTER(child_syn_id) );
-       resultat = g_slist_concat ( resultat, SYNOPTIQUE_Get_all_children ( domain, child_syn_id ) );
-       child = g_list_next(child);
-     }
-    g_list_free(Children);
-    Json_unref ( RootNode );
-    return(resultat);
-  }
-/******************************************************************************************************************************/
-/* SYNOPTIQUE_SET_request_post: Ajoute un synoptique                                                                          */
+/* SYNOPTIQUE_SET_request_post: Ajoute ou modifie un synoptique                                                               */
 /* Entrées: les elements libsoup                                                                                              */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void SYNOPTIQUE_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  {
+  { gboolean valid = FALSE;
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
     gint user_access_level = Json_get_int ( token, "access_level" );
@@ -346,23 +315,52 @@
            Http_fail_if_invalid_bool ( domain, path, msg, request, "mode_affichage" )) return;
 
        if (syn_id == 1)
-           { Http_Send_json_response ( msg, FALSE, "Le synoptique racine ne peut être modifié directement", NULL ); return; }
+           { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Le synoptique racine ne peut être modifié directement", NULL ); return; }
 
-       if ( Json_has_member ( request, "parent_id" ) )                                             /* Changement de parent ? */
-        { gint parent_id = Json_get_int ( request, "parent_id" );                              /* Choix du nouveau parent_id */
-          if (syn_id == parent_id)
-           { Http_Send_json_response ( msg, FALSE, "Le synoptique ne peut etre son propre fils", NULL ); return; }
+       gint parent_id = Json_check_and_get_int ( request, "parent_id", &valid );
+       if (!valid)
+        { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Invalid parent_id", NULL ); return; }
 
-          GSList *Children = SYNOPTIQUE_Get_all_children ( domain, syn_id );         /* Prend les tous les fils récursivement */
-          GSList *child = Children;
-          while(child)                              /* Le synoptique en cours d'édition ne peut etre un fils d'un de ses fils */
-           { gint child_syn_id = GPOINTER_TO_INT(child->data);
-             if (child_syn_id == parent_id) break;
-             child = g_slist_next(child);
-           }
-          g_slist_free(Children);
-          if (child)                                      /* Si le parent_id est un des fils du synoptique en cours d'édition */
-           { Http_Send_json_response ( msg, FALSE, "Un synoptique ne peut etre parent d'un de ses fils", NULL ); return; }
+       JsonNode *SynNode = Json_create ();
+       if (!SynNode)
+        { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL ); return; }
+       gboolean checked = DB_Read ( domain, SynNode, NULL,
+                                   "SELECT syn_id FROM syns WHERE syn_id=%d AND access_level<=%d",
+                                   syn_id, user_access_level );
+       gboolean found = checked && Json_has_member ( SynNode, "syn_id" );
+       Json_unref ( SynNode );
+       if (!checked)
+        { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Database error", NULL ); return; }
+       if (!found)
+        { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Syn unknown or denied", NULL ); return; }
+
+       if ( parent_id )                                      /* Changement de parent ? */
+        { JsonNode *ParentNode = Json_create ();
+          if (!ParentNode)
+           { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL ); return; }
+          checked = DB_Read ( domain, ParentNode, NULL,
+                              "SELECT syn_id FROM syns WHERE syn_id=%d AND access_level<=%d",
+                              parent_id, user_access_level );
+          found = checked && Json_has_member ( ParentNode, "syn_id" );
+          Json_unref ( ParentNode );
+          if (!checked)
+           { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Database error", NULL ); return; }
+          if (!found)
+           { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Parent unknown or denied", NULL ); return; }
+
+          JsonNode *Ancestors = Json_create ();
+          if (!Ancestors)
+           { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL ); return; }
+          checked = DB_Read ( domain, Ancestors, NULL,
+            "WITH RECURSIVE ancestors AS (SELECT syn_id,parent_id FROM syns WHERE syn_id=%d UNION DISTINCT "
+            "SELECT s.syn_id,s.parent_id FROM syns s INNER JOIN ancestors a ON s.syn_id=a.parent_id WHERE a.syn_id<>a.parent_id) "
+            "SELECT COUNT(*) AS found FROM ancestors WHERE syn_id=%d", parent_id, syn_id );
+          gboolean cycle = checked && Json_get_int ( Ancestors, "found" ) > 0;
+          Json_unref ( Ancestors );
+          if (!checked)
+           { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Database error", NULL ); return; }
+          if (cycle)
+           { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Un synoptique ne peut pas être déplacé sous lui-même ou sous un de ses descendants", NULL ); return; }
 
           gboolean retour = DB_Write ( domain, "UPDATE syns SET parent_id='%d' WHERE syn_id='%d' AND access_level<='%d'",
                                        parent_id, syn_id, user_access_level );

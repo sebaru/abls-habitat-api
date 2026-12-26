@@ -124,17 +124,34 @@ RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":${SET_PARENT},\"parent_id\":${SET_CHILD}}")
 assert_http_status 400 "POST /syn/set refuse un cycle"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${SET_PARENT}}")
+assert_http_status 400 "POST /syn/set refuse son propre parent"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":99999999,\"libelle\":\"Absent\"}")
 assert_http_status 404 "POST /syn/set refuse une cible inconnue"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"syn_id\":${SET_PARENT},\"parent_id\":99999999}")
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":99999999,\"libelle\":\"Incorrect\"}")
 assert_http_status 404 "POST /syn/set refuse un parent inconnu"
+assert_db_field syns libelle "Parent IA" "POST /syn/set ne modifie pas le libellé si le parent est inconnu" "syn_id=${SET_PARENT}"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    "{\"syn_id\":${SET_PARENT},\"libelle\":null}")
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":${TEST_SYN_ID},\"libelle\":null}")
 assert_http_status 400 "POST /syn/set refuse un libellé null"
+assert_db_field syns parent_id 1 "POST /syn/set ne déplace pas un synoptique si le libellé est invalide" "syn_id=${SET_PARENT}"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":${SET_PARENT},\"parent_id\":4294967297}")
 assert_http_status 400 "POST /syn/set refuse un parent hors plage"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":\"1\"}")
+assert_http_status 400 "POST /syn/set refuse un parent non entier"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"syn_id\":${SET_PARENT},\"parent_id\":null}")
+assert_http_status 400 "POST /syn/set refuse un parent null"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"syn_id":4294967297,"libelle":"Incorrect"}')
+assert_http_status 400 "POST /syn/set refuse une cible hors plage"
+RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"syn_id":null,"libelle":"Incorrect"}')
+assert_http_status 400 "POST /syn/set refuse une cible null"
 RESPONSE=$(api_call POST /syn/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"syn_id\":${SET_PARENT},\"mode_affichage\":true}")
 assert_http_status 200 "POST /syn/set accepte un mode d'affichage booléen"
