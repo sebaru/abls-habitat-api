@@ -86,16 +86,17 @@ db_root_query() {
         --connect-timeout=3 --silent --skip-column-names -e "$1" 2>/dev/null
 }
 
-wait_source_updates() {
-    local expected="$1"
-    local blocked held
+wait_motif_updates() {
+    local dls_id="$1" expected="$2"
+    local held
+    BLOCKED=0
     for ((i=0; i<100; i++)); do
         held=$(db_domain_query "SELECT IS_USED_LOCK('${LOCK_NAME}') IS NOT NULL;")
         [[ "${held}" == "1" ]] || return 1
-        blocked=$(db_root_query "SELECT COUNT(*) FROM information_schema.PROCESSLIST
+        BLOCKED=$(db_root_query "SELECT COUNT(*) FROM information_schema.PROCESSLIST
                                  WHERE USER='${TEST_DOMAIN_UUID}'
-                                 AND INFO LIKE 'UPDATE %syns_motifs%SET used=0 WHERE dls_id=${SOURCE_DLS_ID}%';")
-        [[ "${blocked}" == "${expected}" ]] && return 0
+                                 AND INFO LIKE 'UPDATE %syns_motifs%SET used=0 WHERE dls_id=${dls_id}%';") || return 1
+        [[ "${BLOCKED}" == "${expected}" ]] && return 0
         sleep 0.1
     done
     return 1
@@ -312,7 +313,18 @@ else
 fi
 
 SINGLE_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='${SINGLE_ID}';")
-db_domain_query "START TRANSACTION; SELECT dls_id FROM dls WHERE tech_id='${SINGLE_ID}' FOR UPDATE;
+SINGLE_DLS_ID=$(db_domain_query "SELECT dls_id FROM dls WHERE tech_id='${SINGLE_ID}';")
+if ! db_domain_query "INSERT INTO mnemos_VISUEL (tech_id, acronyme, libelle)
+                     VALUES ('${SINGLE_ID}', 'POOL_GUARD', 'Pool concurrency guard');
+                     INSERT INTO syns_motifs (dls_id, mnemo_visuel_id)
+                     SELECT ${SINGLE_DLS_ID}, mnemo_visuel_id FROM mnemos_VISUEL
+                     WHERE tech_id='${SINGLE_ID}' AND acronyme='POOL_GUARD';" >/dev/null; then
+    _test_start
+    _test_fail "Creation du motif pour le plugin partage" "Echec SQL"
+    print_suite_summary "Suite 23 - Pool de compilation DLS"
+    exit 1
+fi
+db_domain_query "START TRANSACTION; SELECT syn_motif_id FROM syns_motifs WHERE dls_id=${SINGLE_DLS_ID} FOR UPDATE;
                  DO GET_LOCK('${LOCK_NAME}', 1); DO SLEEP(10); COMMIT; DO RELEASE_LOCK('${LOCK_NAME}');" >/dev/null &
 LOCK_PID=$!
 if ! wait_db_lock; then
@@ -336,18 +348,8 @@ SINGLE_PID=$!
 _test_start
 CONCURRENT=false
 BLOCKED=0
-if wait_pool_state 2 0 2; then
-    for ((i=0; i<80; i++)); do
-        BLOCKED=$(db_root_query "SELECT COUNT(*) FROM information_schema.PROCESSLIST
-                                 WHERE USER='${TEST_DOMAIN_UUID}' AND INFO LIKE
-                                 CONCAT('UPDATE dls SET nbr_compil=nbr_compil+1 WHERE tech_id=', CHAR(39), '${SINGLE_ID}', CHAR(39), '%');")
-        if [[ "${BLOCKED}" == "3" &&
-              "$(db_domain_query "SELECT IS_USED_LOCK('${LOCK_NAME}') IS NOT NULL;")" == "1" ]]; then
-            CONCURRENT=true
-            break
-        fi
-        sleep 0.1
-    done
+if wait_pool_state 2 0 2 && wait_motif_updates "${SINGLE_DLS_ID}" 3; then
+    CONCURRENT=true
 fi
 if [[ "${CONCURRENT}" == true ]]; then
     _test_pass "Deux lots et une compilation unitaire executent simultanement le meme plugin"
@@ -389,7 +391,7 @@ curl -s --max-time 40 -w '\n%{http_code}\n' -X POST "${API_URL}/dls/compil" \
     -H "X-ABLS-DOMAIN: ${TEST_DOMAIN_UUID}" -d "${VALID_PAYLOAD}" >"${VALID_OUTPUT}" &
 VALID_PID=$!
 FIRST_SOURCE_BLOCKED=false
-if wait_source_updates 1; then FIRST_SOURCE_BLOCKED=true; fi
+if wait_motif_updates "${SOURCE_DLS_ID}" 1; then FIRST_SOURCE_BLOCKED=true; fi
 
 curl -s --max-time 40 -w '\n%{http_code}\n' -X POST "${API_URL}/dls/compil" \
     -H "Content-Type: application/json" -H "Authorization: Bearer ${ADMIN_TOKEN}" \
@@ -397,7 +399,7 @@ curl -s --max-time 40 -w '\n%{http_code}\n' -X POST "${API_URL}/dls/compil" \
 INVALID_PID=$!
 
 _test_start
-if [[ "${FIRST_SOURCE_BLOCKED}" == true ]] && wait_source_updates 2; then
+if [[ "${FIRST_SOURCE_BLOCKED}" == true ]] && wait_motif_updates "${SOURCE_DLS_ID}" 2; then
     _test_pass "Deux sources distinctes du meme plugin sont pretes a etre analysees en parallele"
 else
     _test_fail "Preparation simultanee de sources distinctes" "Les deux compilations n'ont pas atteint le meme blocage SQL"
@@ -498,7 +500,7 @@ fi
 ) &
 PATTERN_PID=$!
 PATTERN_BLOCKED=false
-if wait_source_updates 1; then
+if wait_motif_updates "${SOURCE_DLS_ID}" 1; then
     PATTERN_BLOCKED=true
 fi
 for ((i=0; i<30; i++)); do
