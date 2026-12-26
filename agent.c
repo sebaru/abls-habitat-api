@@ -438,16 +438,17 @@
     Json_unref ( Agent_node );
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "Command sent", RootNode );
   }
+/******************************************************************************************************************************/
 /* AGENT_LOG_LEVEL_request_post: Met a jour le niveau de log d'un agent via son agent_tech_id                                 */
-/* Entrees: la connexion Websocket                                                                                            */
-/* Sortie : neant                                                                                                             */
+/* Entrees: domaine, jeton, chemin, message HTTP et requete JSON avec agent_tech_id et log_level entier (0 a 7)               */
+/* Sortie : reponse HTTP et commande MQTT si la mise a jour reussit                                                           */
 /******************************************************************************************************************************/
  void AGENT_LOG_LEVEL_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
 
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "agent_tech_id" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "log_level" ))     return;
+    if (Http_fail_if_invalid_int ( domain, path, msg, request, "log_level" )) return;
 
     gint log_level = Json_get_int ( request, "log_level" );
     if (log_level < LOG_EMERG || log_level > LOG_DEBUG)

@@ -422,9 +422,29 @@ log_info "Test: POST /agent/upgrade - envoi commande upgrade"
 RESPONSE=$(api_call POST /agent/enable "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"agent_tech_id":"TEST_PHIDGET","enable":"true"}')
 assert_http_status 400 "POST /agent/enable refuse une valeur non booléenne"
+PHIDGET_LOG_LEVEL=$(db_domain_query "SELECT log_level FROM agent_phidget WHERE agent_tech_id='TEST_PHIDGET';")
 RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"agent_tech_id":"TEST_PHIDGET","log_level":"7"}')
 assert_http_status 400 "POST /agent/log_level refuse une valeur non entière"
+for invalid_level in '7.0' 'true' 'null' '[]' '4294967296' '-1' '8'; do
+    RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+        "{\"agent_tech_id\":\"TEST_PHIDGET\",\"log_level\":${invalid_level}}")
+    assert_http_status 400 "POST /agent/log_level refuse ${invalid_level}"
+done
+RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"agent_tech_id":"TEST_PHIDGET"}')
+assert_http_status 400 "POST /agent/log_level refuse un niveau manquant"
+assert_db_field "agent_phidget" "log_level" "${PHIDGET_LOG_LEVEL}" \
+    "Les niveaux invalides ne modifient pas la base" "agent_tech_id='TEST_PHIDGET'"
+for valid_level in 0 7; do
+    RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+        "{\"agent_tech_id\":\"TEST_PHIDGET\",\"log_level\":${valid_level}}")
+    assert_http_status 200 "POST /agent/log_level accepte ${valid_level}"
+    assert_db_field "agent_phidget" "log_level" "${valid_level}" \
+        "POST /agent/log_level enregistre ${valid_level}" "agent_tech_id='TEST_PHIDGET'"
+done
+RESPONSE=$(api_call POST /agent/log_level "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"agent_tech_id\":\"TEST_PHIDGET\",\"log_level\":${PHIDGET_LOG_LEVEL}}")
+assert_http_status 200 "POST /agent/log_level restaure le niveau initial"
 RESPONSE=$(api_call POST /agent/upgrade "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"agent_tech_id":"TEST_PHIDGET"}')
 
