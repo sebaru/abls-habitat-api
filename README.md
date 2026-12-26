@@ -109,11 +109,13 @@ Clear any old retained `DLS_STATUS/<tech_id>` messages once during deployment.
 ## DLS bit renaming
 
 `POST /dls/rename/bit` requires access level 6 and access to the owning module
-and to every module whose source would be changed. The bit must exist uniquely;
-visuals and their generated click bits, and bits belonging to packages, are
-rejected. The target must not already occur in the dictionary, parameters,
-mappings or dashboard mappings. Existing source replacement is textual, and
-the checks and writes are not atomic; precise replacement and concurrency
+but not to dependent modules; references are updated in all DLS sources,
+regardless of their access level. The bit and its class are looked up in the
+dictionary. Bits of class `VISUEL` and bits belonging to packages are rejected;
+generated click bits of other classes are not excluded. The target must not
+already occur in the dictionary. Parameters, mappings and dashboard mappings
+are not checked for target collisions. Existing source replacement is textual,
+and the checks and writes are not atomic; precise replacement and concurrency
 coordination remain future work.
 
 ## Synoptic deletion

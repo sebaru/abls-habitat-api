@@ -561,7 +561,7 @@ end:
     Json_unref ( RootNode );
   }
 /******************************************************************************************************************************/
-/* DLS_RENAME_BIT_request_post: Appelé depuis libsoup pour renommer un bit interne                                            */
+/* DLS_RENAME_BIT_request_post: Renomme un bit interne et ses références dans tous les DLS                                  */
 /* Entrée: Les paramètres libsoup                                                                                             */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
@@ -596,9 +596,29 @@ end:
     if (Json_get_int ( check, "access_level" ) > access)
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", NULL ); goto end; }
 
-    const gchar *package = Json_get_string ( check, "package" );
+    const gchar *package = Json_get_string ( check, "package" );                    /* Récupération du package du DLS source */
     if (package && strcasecmp ( package, "custom" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Package bits cannot be renamed", NULL ); goto end; }
+
+    if (!DB_Read ( domain, check, NULL,
+                   "SELECT classe, acronyme FROM dictionnaire "
+                   "WHERE tech_id='%s' AND acronyme='%s' LIMIT 1",
+                   tech_id, old_acronyme ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Cannot check bit", NULL ); goto end; }
+    if (!Json_has_member ( check, "classe" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Bit not found", NULL ); goto end; }
+
+    old_acronyme = Json_get_string ( check, "acronyme" );
+    const gchar *classe = Json_get_string ( check, "classe" );
+    if (!strcasecmp ( classe, "VISUEL" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Visual bits cannot be renamed", NULL ); goto end; }
+
+    if (!DB_Read ( domain, check, NULL,
+                   "SELECT COUNT(*) AS dictionary_match FROM dictionnaire WHERE tech_id='%s' AND acronyme='%s'",
+                   tech_id, new_acronyme ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Cannot check target acronym", NULL ); goto end; }
+    if (Json_get_int ( check, "dictionary_match" ) > 0)
+     { Http_Send_json_response ( msg, SOUP_STATUS_CONFLICT, "Target acronym already exists", NULL ); goto end; }
 
     DB_Write ( domain, "UPDATE dls SET `sourcecode` = REPLACE(`sourcecode`, '%s:%s', '%s:%s')",
                tech_id, old_acronyme, tech_id, new_acronyme );
@@ -611,6 +631,7 @@ end:
     DB_Write ( domain, "INSERT INTO cleanup SET archive = 1, requete='UPDATE histo_bit SET `acronyme` = \"%s\" "
                        "WHERE `tech_id` = \"%s\" AND `acronyme` = \"%s\"'",
                new_acronyme, tech_id, old_acronyme );
+    DB_Cache_invalidate ( domain );
     DLS_Compil_with_pattern ( domain, token, tech_id );
     MQTT_Send_to_domain ( domain, NULL, "DLS/REMAP" );
     Audit_log ( domain, token, "DLS", "Bit '%s:%s' renamed to '%s:%s'", tech_id, old_acronyme, tech_id, new_acronyme );
@@ -696,15 +717,28 @@ end:
 
     gint syn_id = Json_get_int ( request, "syn_id" );
     gint dls_id = Json_get_int ( request, "dls_id" );
-    DB_Read ( domain, RootNode, NULL, "SELECT tech_id FROM dls WHERE dls_id='%d'", dls_id );
-    if ( !Json_has_member ( RootNode, "tech_id" ) )
+    if (!DB_Read ( domain, RootNode, NULL,
+                   "SELECT d.dls_id, s.access_level FROM dls AS d "
+                   "INNER JOIN syns AS s USING(syn_id) WHERE d.dls_id='%d'", dls_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, RootNode ); goto end; }
+    if (!Json_has_member ( RootNode, "dls_id" ))
      { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "DLS unknown", RootNode ); goto end; }
+    if (user_access_level < Json_get_int ( RootNode, "access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", RootNode ); goto end; }
+                                                         /* On ne peut pas mettre un DLS dans un SYN auquel on n'a pas accès */
+    if (!DB_Read ( domain, RootNode, NULL, "SELECT syn_id, access_level FROM syns WHERE syn_id='%d'", syn_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, RootNode ); goto end; }
+    if (!Json_has_member ( RootNode, "syn_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "SYN unknown", RootNode ); goto end; }
+    if (user_access_level < Json_get_int ( RootNode, "access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", RootNode ); goto end; }
 
     gboolean retour = DB_Write ( domain, "UPDATE dls INNER JOIN syns USING(`syn_id`) "
-                                         "SET syn_id='%d', shortname='%s', name='%s', package='%s' WHERE dls_id='%d' "
-                                         "AND syns.access_level <= %d",
+                                         "SET dls.syn_id='%d', dls.shortname='%s', dls.name='%s', dls.package='%s' "
+                                         "WHERE dls.dls_id='%d' AND syns.access_level <= %d",
                                          syn_id, shortname, name, package, dls_id, user_access_level );
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); goto end; }
+    DB_Cache_invalidate ( domain );
     Audit_log ( domain, token, "DLS", "Plugin '%s' updated", Json_get_string ( request, "tech_id" ) );
     Json_unref ( RootNode );
     DLS_COMPIL_request_post ( domain, token, path, msg, request );
@@ -815,18 +849,33 @@ end:
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
 
+    JsonNode *plugin = Json_create();
+    if (!plugin)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+    if (!DB_Read ( domain, plugin, NULL,
+                   "SELECT d.tech_id, s.access_level FROM dls AS d "
+                   "INNER JOIN syns AS s USING(syn_id) WHERE d.tech_id='%s'", tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, plugin ); goto enable_end; }
+    if (!Json_has_member ( plugin, "tech_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", plugin ); goto enable_end; }
+    if (user_access_level < Json_get_int ( plugin, "access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", plugin ); goto enable_end; }
+
     gboolean enable = Json_get_bool ( request, "enable" );
     if (!enable && !strcasecmp ( tech_id, "SYS" ))
-     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "System DLS cannot be disabled", NULL ); return; }
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "System DLS cannot be disabled", plugin ); goto enable_end; }
 
     gboolean retour = DB_Write ( domain, "UPDATE dls INNER JOIN syns USING(`syn_id`) "
                                          "SET enable=%d WHERE dls.tech_id='%s' AND syns.access_level <= %d",
                                          enable, tech_id, user_access_level );
 
-    if (!retour) { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, NULL ); return; }
+    if (!retour) { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, plugin ); goto enable_end; }
+    DB_Cache_invalidate ( domain );
     MQTT_Send_to_domain ( domain, request, "DLS/SET" );
     Audit_log ( domain, token, "DLS", "Plugin '%s' %s", Json_get_string ( request, "tech_id" ), enable ? "enabled" : "disabled" );
-    Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S enable OK", NULL );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S enable OK", plugin );
+enable_end:
+    Json_unref ( plugin );
   }
 /******************************************************************************************************************************/
 /* DLS_RESTART_request_post: Appelé depuis libsoup pour restarter un module D.L.S                                             */
@@ -842,6 +891,18 @@ end:
     if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
     gchar *tech_id = Json_get_string ( request, "tech_id" );
 
+    JsonNode *plugin = Json_create();
+    if (!plugin)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory Error", NULL ); return; }
+    if (!DB_Read ( domain, plugin, NULL,
+                   "SELECT d.tech_id, s.access_level FROM dls AS d "
+                   "INNER JOIN syns AS s USING(syn_id) WHERE d.tech_id='%s'", tech_id ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, domain->mysql_last_error, plugin ); goto restart_end; }
+    if (!Json_has_member ( plugin, "tech_id" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Plugin not found", plugin ); goto restart_end; }
+    if (user_access_level < Json_get_int ( plugin, "access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Access denied", plugin ); goto restart_end; }
+
     JsonNode *ToAgentNode = Json_create();
     if (ToAgentNode)
      { Json_add_string ( ToAgentNode, "tech_id", tech_id );
@@ -849,7 +910,9 @@ end:
        Json_unref( ToAgentNode );
      }
     Audit_log ( domain, token, "DLS", "Plugin '%s' restarted", tech_id );
-    Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S restarted", NULL );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "D.L.S restarted", plugin );
+restart_end:
+    Json_unref ( plugin );
   }
 /******************************************************************************************************************************/
 /* DLS_REMAP_request_post: Demande au moteur D.L.S de recharger les mappings                                                  */

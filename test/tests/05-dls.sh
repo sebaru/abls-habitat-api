@@ -629,25 +629,29 @@ done
 db_domain_query "DELETE FROM dls WHERE tech_id IN ('TEST_RENAME_SRC','TEST_RENAME_DST','v','${VALID_TECH_ID_32}');" >/dev/null
 
 log_info "Test: POST /dls/rename/bit - renommage d'un bit"
-LONG_VISUAL=$(printf 'V%.0s' {1..60})
-LONG_VISUAL_CHILD="${LONG_VISUAL}_CL"
 db_domain_query "INSERT INTO syns (parent_id, libelle, page, access_level) VALUES (1, 'Renommage prive', 'TEST_RENAME_PRIVATE', 9);
                  INSERT INTO dls (tech_id, syn_id, name, shortname, package, sourcecode)
                  VALUES ('TEST_BIT_CHECK', 1, 'Bit check', 'Bit check', 'custom', '/* PLAIN_CLIC */'),
-                        ('TEST_BIT_PRIVATE', (SELECT syn_id FROM syns WHERE page='TEST_RENAME_PRIVATE'), 'Private bit', 'Private bit', 'custom', '/* TEST_BIT_CHECK:PLAIN_CLIC */');
+                        ('TEST_BIT_PRIVATE', (SELECT syn_id FROM syns WHERE page='TEST_RENAME_PRIVATE'), 'Private bit', 'Private bit', 'custom', '/* TEST_BIT_CHECK:PLAIN_CLIC */'),
+                        ('TEST_BIT_CLICK', 1, 'Click bit', 'Click bit', 'custom', '/* VISUAL_CLIC */'),
+                        ('TEST_BIT_PARAM', 1, 'Parameter target', 'Parameter target', 'custom', '/* OLD_BIT */'),
+                        ('TEST_BIT_MAPPING', 1, 'Mapping target', 'Mapping target', 'custom', '/* OLD_BIT */'),
+                        ('TEST_BIT_TABLEAU', 1, 'Dashboard target', 'Dashboard target', 'custom', '/* OLD_BIT */');
                  INSERT INTO mnemos_BI (tech_id, acronyme, libelle) VALUES
                  ('TEST_BIT_CHECK','PLAIN_CLIC','Allowed'),
-                 ('TEST_BIT_PRIVATE','PRIVATE_BIT','Private');
+                 ('TEST_BIT_PRIVATE','PRIVATE_BIT','Private'),
+                 ('TEST_BIT_PARAM','OLD_BIT','Parameter target'),
+                 ('TEST_BIT_MAPPING','OLD_BIT','Mapping target'),
+                 ('TEST_BIT_TABLEAU','OLD_BIT','Dashboard target');
                  INSERT INTO mnemos_VISUEL (tech_id, acronyme, libelle) VALUES
-                 ('TEST_BIT_CHECK','VISUAL','Visual'), ('TEST_BIT_CHECK','${LONG_VISUAL}','Long visual');
+                 ('TEST_BIT_CHECK','VISUAL','Visual'), ('TEST_BIT_CLICK','VISUAL','Visual');
                  INSERT INTO mnemos_DI (tech_id, acronyme, libelle) VALUES
-                 ('TEST_BIT_CHECK','VISUAL_CLIC','Click'), ('TEST_BIT_CHECK','VISUAL_LONGCLIC','Long click'),
-                 ('TEST_BIT_CHECK','${LONG_VISUAL_CHILD}','Truncated click'), ('TEST_BIT_CHECK','COLLISION','Collision');
-                 INSERT INTO dls_params (tech_id, acronyme) VALUES ('TEST_BIT_CHECK','PARAM_TARGET');
+                 ('TEST_BIT_CLICK','VISUAL_CLIC','Click'), ('TEST_BIT_CHECK','COLLISION','Collision');
+                 INSERT INTO dls_params (tech_id, acronyme) VALUES ('TEST_BIT_PARAM','TARGET');
                  INSERT INTO mappings (agent_tech_id, agent_acronyme, tech_id, acronyme)
-                 VALUES ('TEST_BIT_AGENT','TEST_BIT_MAPPING','TEST_BIT_CHECK','MAPPING_TARGET');
+                 VALUES ('TEST_BIT_AGENT','TEST_BIT_MAPPING','TEST_BIT_MAPPING','TARGET');
                  INSERT INTO tableau_map (tableau_id,tech_id,acronyme)
-                 SELECT tableau_id,'TEST_BIT_CHECK','TABLEAU_TARGET' FROM tableau LIMIT 1;" >/dev/null
+                 SELECT tableau_id,'TEST_BIT_TABLEAU','TARGET' FROM tableau LIMIT 1;" >/dev/null
 
 rename_check() {
     local token="$1" tech="$2" old="$3" new="$4"
@@ -664,36 +668,35 @@ rename_check "${READONLY_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC NEW
 assert_http_status 403 "Renommage : niveau insuffisant"
 rename_check "${USER_TOKEN}" TEST_BIT_PRIVATE PRIVATE_BIT NEW
 assert_http_status 403 "Renommage : module propriétaire inaccessible"
-rename_check "${USER_TOKEN}" test_bit_check plain_clic NEW
-assert_http_status 403 "Renommage : source dépendante inaccessible, même avec une casse différente"
 rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK VISUAL NEW
 assert_http_status 403 "Renommage : visuel refusé"
-rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK VISUAL_CLIC NEW
-assert_http_status 403 "Renommage : clic du visuel refusé"
-rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK VISUAL_LONGCLIC NEW
-assert_http_status 403 "Renommage : clic long du visuel refusé"
-rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK "${LONG_VISUAL_CHILD}" NEW
-assert_http_status 403 "Renommage : clic tronqué du visuel refusé"
 rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC plain_clic
 assert_http_status 409 "Renommage : acronymes identiques"
-for target in COLLISION PARAM_TARGET MAPPING_TARGET TABLEAU_TARGET; do
-    rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC "${target}"
-    assert_http_status 409 "Renommage : cible ${target} déjà utilisée"
-done
-db_domain_query "INSERT INTO mnemos_DI (tech_id,acronyme,libelle) VALUES ('TEST_BIT_CHECK','PLAIN_CLIC','Ambiguous');" >/dev/null
-rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC NEW
-assert_http_status 409 "Renommage : ancien acronyme ambigu"
-db_domain_query "DELETE FROM mnemos_DI WHERE tech_id='TEST_BIT_CHECK' AND acronyme='PLAIN_CLIC';
-                 UPDATE dls SET package='packaged' WHERE tech_id='TEST_BIT_CHECK';" >/dev/null
+rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC COLLISION
+assert_http_status 409 "Renommage : cible déjà utilisée dans le dictionnaire"
+db_domain_query "UPDATE dls SET package='packaged' WHERE tech_id='TEST_BIT_CHECK';" >/dev/null
 rename_check "${ADMIN_TOKEN}" TEST_BIT_CHECK PLAIN_CLIC NEW
 assert_http_status 403 "Renommage : bit de package refusé"
 assert_db_field "dls" "sourcecode" "/* PLAIN_CLIC */" "Refus sans modification de la source" "tech_id='TEST_BIT_CHECK'"
 assert_db_field "dls" "sourcecode" "/* TEST_BIT_CHECK:PLAIN_CLIC */" "Refus sans modification de la source dépendante" "tech_id='TEST_BIT_PRIVATE'"
 db_domain_query "UPDATE dls SET package='CuStOm' WHERE tech_id='TEST_BIT_CHECK';" >/dev/null
-rename_check "${ADMIN_TOKEN}" test_bit_check plain_clic PLAIN_RENAMED
-assert_http_status 200 "Renommage : bit autorisé et casse canonique"
+rename_check "${USER_TOKEN}" test_bit_check plain_clic PLAIN_RENAMED
+assert_http_status 200 "Renommage : accès au propriétaire suffisant, même avec une dépendance privée"
 assert_db_field "dls" "sourcecode" "/* PLAIN_RENAMED */" "Source propriétaire renommée" "tech_id='TEST_BIT_CHECK'"
 assert_db_field "dls" "sourcecode" "/* TEST_BIT_CHECK:PLAIN_RENAMED */" "Source dépendante renommée" "tech_id='TEST_BIT_PRIVATE'"
+
+rename_check "${ADMIN_TOKEN}" TEST_BIT_CLICK VISUAL_CLIC RENAMED_CLIC
+assert_http_status 200 "Renommage : clic de classe DI autorisé"
+assert_db_field "dls" "sourcecode" "/* RENAMED_CLIC */" "Source du clic renommée" "tech_id='TEST_BIT_CLICK'"
+
+assert_db_count dls_params 1 "Cible de paramètre présente" "tech_id='TEST_BIT_PARAM' AND acronyme='TARGET'"
+assert_db_count mappings 1 "Cible de mapping présente" "tech_id='TEST_BIT_MAPPING' AND acronyme='TARGET'"
+assert_db_count tableau_map 1 "Cible de tableau présente" "tech_id='TEST_BIT_TABLEAU' AND acronyme='TARGET'"
+for tech in TEST_BIT_PARAM TEST_BIT_MAPPING TEST_BIT_TABLEAU; do
+    rename_check "${ADMIN_TOKEN}" "${tech}" OLD_BIT TARGET
+    assert_http_status 200 "Renommage : cible hors dictionnaire autorisée pour ${tech}"
+    assert_db_field "dls" "sourcecode" "/* TARGET */" "Source renommée pour ${tech}" "tech_id='${tech}'"
+done
 
 RESPONSE=$(api_call POST /dls/rename/bit "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     '{"tech_id":"TEST_DLS","old_acronyme":"TEST_DI","new_acronyme":"TEST_DI_RENAMED","classe":"DI"}')
