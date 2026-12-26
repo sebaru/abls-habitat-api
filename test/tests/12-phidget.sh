@@ -241,11 +241,11 @@ else
     mqtt_agent_exchange STATUS '{"status":"Agent is stopped (0)","alive":false,"mqtt_local_connected":false}' 5
     DB_HEARTBEAT=$(phi_db "${PHI_HEARTBEAT_SQL}")
     DB_STATE="$(phi_db agent_status)|$(phi_db agent_alive)|$(phi_db mqtt_local_connected)"
-    if [[ "${MQTT_PUB_OK}" == "true" && "${DB_STATE}" == "Agent is stopped (0)|0|1" && "${DB_HEARTBEAT}" == "${BEFORE_HEARTBEAT}" ]] && \
+    if [[ "${MQTT_PUB_OK}" == "true" && "${DB_STATE}" == "Agent is stopped (0)|0|0" && "${DB_HEARTBEAT}" == "${BEFORE_HEARTBEAT}" ]] && \
        echo "${MQTT_RELAY}" | jq -e \
         '.agent_tech_id == "TEST_PHIDGET" and .status == "Agent is stopped (0)" and .alive == false and
-         (has("heartbeat_time") | not) and (has("mqtt_local_connected") | not)' >/dev/null 2>&1; then
-        _test_pass "MQTT STATUS alive=false passe agent_alive à 0 sans modifier heartbeat_time"
+         .mqtt_local_connected == false and (has("heartbeat_time") | not)' >/dev/null 2>&1; then
+        _test_pass "MQTT STATUS alive=false met à jour agent_alive et mqtt_local_connected sans modifier heartbeat_time"
     else
         _test_fail "MQTT STATUS alive=false" "payload='${MQTT_RELAY}', base='${DB_STATE}|${DB_HEARTBEAT}', avant='${BEFORE_HEARTBEAT}'"
     fi
