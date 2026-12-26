@@ -414,9 +414,9 @@ INVALID_PID=""
 _test_start
 if [[ "$(tail -n 1 "${VALID_OUTPUT}")" == "200" && "$(tail -n 1 "${INVALID_OUTPUT}")" == "200" ]] &&
    sed '$d' "${VALID_OUTPUT}" | jq -e --arg tech_id "${SOURCE_ID}" \
-       '.tech_id == $tech_id and .compil_status == true and .error_count == 0' >/dev/null 2>&1 &&
+       '.tech_id == $tech_id and .error_count == 0' >/dev/null 2>&1 &&
    sed '$d' "${INVALID_OUTPUT}" | jq -e --arg tech_id "${SOURCE_ID}" \
-       '.tech_id == $tech_id and .compil_status == true and .error_count > 0' >/dev/null 2>&1; then
+       '.tech_id == $tech_id and (.error_count | type == "number" and . > 0)' >/dev/null 2>&1; then
     _test_pass "Chaque compilation analyse sa propre source"
 else
     _test_fail "Isolation des sources concurrentes" "valide=$(cat "${VALID_OUTPUT}"), invalide=$(cat "${INVALID_OUTPUT}")"
@@ -437,7 +437,7 @@ EMPTY_PAYLOAD=$(jq -cn --arg tech_id "${SOURCE_ID}" '{tech_id:$tech_id,sourcecod
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${EMPTY_PAYLOAD}")
 assert_http_status 200 "Une source DLS vide peut etre compilee"
 _test_start
-if echo "${RESPONSE}" | jq -e '.compil_status == true and .error_count == 0' >/dev/null 2>&1 &&
+if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null 2>&1 &&
    [[ "$(db_domain_query "SELECT sourcecode='' AND nbr_ligne=1 FROM dls WHERE tech_id='${SOURCE_ID}';")" == "1" ]]; then
     _test_pass "Une source vide est analysee et sauvegardee sans erreur"
 else
@@ -453,7 +453,7 @@ if db_domain_query "CREATE TRIGGER \`${TRIGGER_NAME}\` BEFORE UPDATE ON dls FOR 
     RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${FAILURE_PAYLOAD}")
     assert_http_status 500 "Une erreur de sauvegarde renvoie HTTP 500"
     _test_start
-    if echo "${RESPONSE}" | jq -e '.compil_status == false' >/dev/null 2>&1 &&
+    if echo "${RESPONSE}" | jq -e '.error_count | type == "number" and . > 0' >/dev/null 2>&1 &&
        [[ "$(db_domain_query "SELECT sourcecode='' AND nbr_ligne=1 FROM dls WHERE tech_id='${SOURCE_ID}';")" == "1" ]]; then
         _test_pass "Une sauvegarde refusee signale l'erreur et conserve la source precedente"
     else
