@@ -875,8 +875,8 @@ end:
 
 /******************** Creation de la fonction de mapping et preparation des listes d'acronymes utilisés ***********************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"
-                                         " void remap_all_alias ( struct DLS_PLUGIN *plugin )\n"
-                                         "  {\n");
+                                         " gboolean remap_all_alias ( struct DLS_PLUGIN *plugin )\n"
+                                         "  { gboolean mapped = TRUE;\n");
     liste = Dls_scanner->Alias;                                 /* Libération des alias, et remonté d'un Warning si il y en a */
     while(liste)
      { alias = (struct ALIAS *)liste->data;
@@ -884,10 +884,12 @@ end:
         { Emettre_erreur_new ( Dls_scanner->scan_instance, "Warning: %s not used", alias->acronyme ); }
 
        gchar chaine[256];
+       gboolean has_lookup = TRUE;
        switch ( alias->classe )
         { case T_BUS:
            { g_snprintf ( chaine, sizeof(chaine), "_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
              Emettre ( Dls_scanner->scan_instance, chaine );
+             has_lookup = FALSE;
              break;
            }
           case T_BISTABLE:
@@ -980,11 +982,18 @@ end:
              Emettre ( Dls_scanner->scan_instance, chaine );
              break;
            }
-          default : Emettre ( Dls_scanner->scan_instance, "/*error*/\n" );
+          default :
+           { Emettre ( Dls_scanner->scan_instance, "/*error*/\n mapped = FALSE;\n" );
+             has_lookup = FALSE;
+           }
+        }
+       if (has_lookup) /* has_lookup a virer quand on spprimera les T_BUS */
+        { g_snprintf ( chaine, sizeof(chaine), "if (!_%s_%s) mapped = FALSE;\n", alias->tech_id, alias->acronyme );
+          Emettre ( Dls_scanner->scan_instance, chaine );
         }
        liste = liste->next;
      }
-    Emettre( Dls_scanner->scan_instance, "}\n" );
+    Emettre( Dls_scanner->scan_instance, "return(mapped);\n}\n" );
 
 /***************************************************** Initialisation du plugin ***********************************************/
     Emettre( Dls_scanner->scan_instance, "/*******************************************************/\n"

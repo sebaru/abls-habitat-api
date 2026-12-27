@@ -552,6 +552,9 @@ for add_route in di ci do ai ao mono bi watchdog horloge; do
     assert_http_status 400 "POST /run/agent/add/${add_route} sans champs requis → HTTP 400"
 done
 
+DLS_ORIGINAL_SOURCE=$(db_domain_query "SELECT TO_BASE64(sourcecode) FROM dls WHERE tech_id='TEST_DLS';" | tr -d '\n')
+db_domain_query "UPDATE dls SET sourcecode=CONCAT(sourcecode, CHAR(10),
+    '#define TEST_REMAP_BUS <-> _BUS(tech_id=\"SYS\", commande=\"test\");') WHERE tech_id='TEST_DLS';" >/dev/null
 DLS_COMPIL_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='TEST_DLS';")
 DLS_COMPIL_LOCK="RUN_DLS_COMPIL_$$"
 DLS_LOCK_PID=""
@@ -654,6 +657,7 @@ rm -f -- "${DLS_HTTP_OUTPUT}" "${DLS_RELOAD_CAPTURE}"
 RESPONSE=$(api_call_agent POST "/run/dls/load" \
     "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
 assert_http_status 200 "Compiled DLS metadata is available"
+db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${DLS_ORIGINAL_SOURCE}') WHERE tech_id='TEST_DLS';" >/dev/null
 _test_start
 if echo "${RESPONSE}" | jq -e --arg abi "${DLS_ABI}" \
     '.codec | contains("#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != \($abi)") and contains("guint abi_version (void)") and contains("gchar *compil_date (void)")' >/dev/null; then
@@ -670,6 +674,68 @@ if echo "${RESPONSE}" | jq -e \
     _test_pass "Generated Go and Init declare the 'plugin' parameter used by their bodies"
 else
     _test_fail "Generated Go/Init parameter is not named 'plugin'" "${RESPONSE}"
+fi
+
+REMAP_TEST_DIR=$(mktemp -d)
+echo "${RESPONSE}" | jq -r '.codec' > "${REMAP_TEST_DIR}/codec.c"
+_test_start
+if grep -q '^_TEST_DLS_TEST_REMAP_BUS = NULL;' "${REMAP_TEST_DIR}/codec.c" &&
+   ! grep -q '^if (!_TEST_DLS_TEST_REMAP_BUS)' "${REMAP_TEST_DIR}/codec.c"; then
+    _test_pass "Generated remap excludes BUS aliases from lookup failures"
+else
+    _test_fail "Generated remap does not handle BUS aliases correctly" ""
+fi
+{
+    cat <<'EOF'
+#include <stddef.h>
+typedef int gboolean;
+typedef void *gpointer;
+#define TRUE 1
+#define FALSE 0
+struct DLS_PLUGIN;
+static int calls, fail_at = -1;
+static char value;
+static void *test_lookup(const char *tech_id, const char *acronyme)
+{
+    (void)tech_id; (void)acronyme;
+    return calls++ == fail_at ? NULL : &value;
+}
+EOF
+    sed -n '/^ static struct DLS_.* = NULL;/p; /^ static gpointer .* = NULL;/p' "${REMAP_TEST_DIR}/codec.c"
+    grep -oE 'Dls_data_[A-Z_]+_lookup' "${REMAP_TEST_DIR}/codec.c" | sort -u |
+        sed 's/^\(.*\)$/#define \1 test_lookup/'
+    awk '/^ gboolean remap_all_alias / { copy=1 } copy { print } copy && /^}/ { exit }' "${REMAP_TEST_DIR}/codec.c"
+    cat <<'EOF'
+int main(void)
+{
+    if (!remap_all_alias(NULL) || calls < 2) return 1;
+    int total = calls;
+    for (int i = 0; i < total; i++)
+    {
+        calls = 0;
+        fail_at = i;
+        if (remap_all_alias(NULL) || calls != total) return 2;
+    }
+    return 0;
+}
+EOF
+} > "${REMAP_TEST_DIR}/test.c"
+_test_start
+if gcc -std=c99 "${REMAP_TEST_DIR}/test.c" -o "${REMAP_TEST_DIR}/test" &&
+   "${REMAP_TEST_DIR}/test"; then
+    _test_pass "Generated remap returns FALSE for each missing alias without skipping other lookups"
+else
+    _test_fail "Generated remap did not report or fully process missing aliases" "See compiler output above"
+fi
+rm -f -- "${REMAP_TEST_DIR}/codec.c" "${REMAP_TEST_DIR}/test.c" "${REMAP_TEST_DIR}/test"
+rmdir -- "${REMAP_TEST_DIR}"
+
+RESPONSE=$(api_call POST "/dls/compil" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null; then
+    _test_pass "Restored TEST_DLS source and generated codec"
+else
+    _test_fail "Could not recompile restored TEST_DLS source" "${RESPONSE}"
 fi
 
 print_suite_summary "Suite 22 - Endpoints /run/* (Agent HMAC)"
