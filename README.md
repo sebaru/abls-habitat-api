@@ -44,6 +44,12 @@ that the old process has actually stopped.
 Deploy the updated API and console together: creation through `/set` is no
 longer supported.
 
+## DLS package list
+
+`GET /dls/package/list` includes a numeric `nombre_dls` for each package: the
+number of DLS plugins associated with that package, including zero. The list
+is read without cache so the counts reflect plugin changes immediately.
+
 ## DLS compilation pool
 
 `dls_compil_pool_thread_nbr` configures the number of workers shared by all

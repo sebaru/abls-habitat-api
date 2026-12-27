@@ -31,7 +31,7 @@
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
 
 /******************************************************************************************************************************/
-/* DLS_PACKAGE_LIST_request_get: Liste les packages DLS                                                                       */
+/* DLS_PACKAGE_LIST_request_get: Liste les packages DLS et leur nombre de plugins                                             */
 /* Entrée: Les paramètres libsoup                                                                                             */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
@@ -44,8 +44,11 @@
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
-    gboolean retour = DB_Read_with_cache ( domain, DB_CACHE_TTL_STATIC, RootNode, "dls_packages",
-                                "SELECT dls_package_id, name, description FROM `dls_packages` ORDER BY name" );
+    gboolean retour = DB_Read ( domain, RootNode, "dls_packages",
+                                "SELECT p.dls_package_id, p.name, p.description, COUNT(d.package) AS nombre_dls "
+                                "FROM dls_packages AS p "
+                                "LEFT JOIN dls AS d ON d.package = p.name "
+                                "GROUP BY p.dls_package_id, p.name, p.description ORDER BY p.name" );
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); return; }
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "List of Packages", RootNode );

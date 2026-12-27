@@ -546,6 +546,41 @@ fi
 
 log_info "Test: POST /dls/package/save - mise à jour du sourcecode"
 TEMP_PACKAGE_ID=$(db_domain_query "SELECT dls_package_id FROM dls_packages WHERE name='TEST_PKG_TEMP' LIMIT 1;")
+
+assert_temp_package_dls_count() {
+    local expected="$1"
+    RESPONSE=$(api_call GET /dls/package/list "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+    assert_http_status 200 "GET /dls/package/list après modification des plugins → HTTP 200"
+    _test_start
+    if echo "${RESPONSE}" | jq -e --argjson count "${expected}" \
+        '[.dls_packages[] | select(.name == "TEST_PKG_TEMP") | .nombre_dls] == [$count]' >/dev/null; then
+        _test_pass "TEST_PKG_TEMP contient ${expected} DLS"
+    else
+        _test_fail "Nombre de DLS incorrect pour TEST_PKG_TEMP (attendu: ${expected})" "${RESPONSE}"
+    fi
+}
+
+assert_temp_package_dls_count 0
+for TECH_ID in TEST_PKG_COUNT_1 TEST_PKG_COUNT_2; do
+    RESPONSE=$(api_call POST /dls/add "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+        "{\"tech_id\":\"${TECH_ID}\",\"syn_id\":1,\"name\":\"Package count test\",\"shortname\":\"Count test\",\"package\":\"TEST_PKG_TEMP\"}")
+    assert_http_status 200 "POST /dls/add ${TECH_ID} → HTTP 200"
+    if [[ "${TECH_ID}" == "TEST_PKG_COUNT_1" ]]; then
+        assert_temp_package_dls_count 1
+    else
+        assert_temp_package_dls_count 2
+    fi
+done
+for TECH_ID in TEST_PKG_COUNT_1 TEST_PKG_COUNT_2; do
+    RESPONSE=$(api_call DELETE /dls/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"tech_id\":\"${TECH_ID}\"}")
+    assert_http_status 200 "DELETE /dls/delete ${TECH_ID} → HTTP 200"
+    if [[ "${TECH_ID}" == "TEST_PKG_COUNT_1" ]]; then
+        assert_temp_package_dls_count 1
+    else
+        assert_temp_package_dls_count 0
+    fi
+done
+
 RESPONSE=$(api_call POST /dls/package/save "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"dls_package_id\":${TEMP_PACKAGE_ID},\"sourcecode\":\"/* sourcecode mis à jour */\"}")
 assert_http_status 200 "POST /dls/package/save → HTTP 200"
