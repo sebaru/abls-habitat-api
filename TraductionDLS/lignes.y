@@ -59,7 +59,7 @@
 %token <val>    T_DEFINE T_LINK
 %token <val>    T_PARAM
 
-%token <val>    T_BUS T_HOST T_TECH_ID T_COMMANDE
+%token <val>    T_HOST
 
 %token <val>    T_MODE T_COLOR CLIGNO T_RESET T_RW T_MULTI T_LIBELLE T_GROUPE T_UNITE T_FORME T_DEBUG T_DISABLE
 %token <val>    T_PID T_KP T_KI T_KD T_INPUT T_OUTPUT
@@ -162,7 +162,6 @@ alias_classe:     T_BISTABLE
                 | T_DIGITAL_OUTPUT
                 | T_REGISTRE
                 | T_HORLOGE
-                | T_BUS
                 | T_WATCHDOG
                 ;
 
@@ -539,7 +538,6 @@ une_action:     T_NOP
                       GList *all_options = g_list_concat( options_g, options_d );       /* Concaténation des listes d'options */
                       if ($1 && (alias->classe==T_TEMPO ||
                                  alias->classe==T_MSG ||
-                                 alias->classe==T_BUS ||
                                  alias->classe==T_VISUEL ||
                                  alias->classe==T_WATCHDOG ||
                                  alias->classe==T_TRIGGER ||
@@ -551,7 +549,6 @@ une_action:     T_NOP
                       else switch(alias->classe)
                        { case T_TEMPO         : $$=New_action_tempo( scan_instance, alias ); break;
                          case T_MSG           : $$=New_action_msg( scan_instance, alias );   break;
-                         case T_BUS           : $$=New_action_bus( scan_instance, alias, all_options );   break;
                          case T_BISTABLE      : $$=New_action_bi( scan_instance, alias, $1 ); break;
                          case T_MONOSTABLE    : $$=New_action_mono( scan_instance, alias );   break;
                          case T_CPT_H         : $$=New_action_cpt_h( scan_instance, alias, all_options );    break;
@@ -653,18 +650,6 @@ une_option:     T_CONSIGNE T_EGAL ENTIER
                 }}
 
                 | T_HOST T_EGAL T_CHAINE
-                {{ $$=New_option();
-                   $$->token = $1;
-                   $$->token_classe = T_CHAINE;
-                   $$->chaine = $3;
-                }}
-                | T_TECH_ID T_EGAL T_CHAINE
-                {{ $$=New_option();
-                   $$->token = $1;
-                   $$->token_classe = T_CHAINE;
-                   $$->chaine = $3;
-                }}
-                | T_COMMANDE T_EGAL T_CHAINE
                 {{ $$=New_option();
                    $$->token = $1;
                    $$->token_classe = T_CHAINE;

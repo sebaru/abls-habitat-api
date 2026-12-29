@@ -617,25 +617,6 @@
 /* Entrées: numero de la tempo, sa consigne                                                                                   */
 /* Sortie: la structure action                                                                                                */
 /******************************************************************************************************************************/
- struct ACTION *New_action_bus( void *scan_instance,struct ALIAS *alias, GList *all_options )
-  { struct ACTION *result;
-    gint taille;
-
-    struct DLS_TRAD *Dls_scanner = DlsScanner_get_extra ( scan_instance );
-    gchar *target_tech_id = Get_option_chaine ( all_options, T_TECH_ID, Json_get_string ( Dls_scanner->PluginNode, "tech_id" ) );
-    gchar *commande = Get_option_chaine ( all_options, T_COMMANDE, "" );
-    g_strcanon ( commande, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz_' ", ' ' );
-    result = New_action();
-    taille = 256+strlen(commande);
-    result->alors = New_chaine( taille );
-    g_snprintf( result->alors, taille, "  Dls_data_set_bus ( plugin, \"%s\", \"%s\" );\n", target_tech_id, commande );
-    return(result);
-  }
-/******************************************************************************************************************************/
-/* New_action_tempo: Prepare une struct action avec une commande TR                                                           */
-/* Entrées: numero de la tempo, sa consigne                                                                                   */
-/* Sortie: la structure action                                                                                                */
-/******************************************************************************************************************************/
  struct ACTION *New_action_tempo( void *scan_instance, struct ALIAS *alias )
   { struct ACTION *action;
     int taille, daa, dma, dMa, dad, random;

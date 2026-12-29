@@ -44,7 +44,7 @@ that the old process has actually stopped.
 Deploy the updated API and console together: creation through `/set` is no
 longer supported.
 Deploy the `Agent_assistant` DLS package from STATIC alongside the API.
-The assistant agent does not yet execute commands or handle the T_BUS.
+The assistant agent does not yet execute commands.
 
 ## DLS package list
 
@@ -84,6 +84,12 @@ package. The dry run does not commit to Git or send reload/remap messages; it
 still reads the plugin configuration, parameters, and dictionary entries
 needed for validation. Omitting `dry_run` preserves the normal compilation
 behavior.
+
+## DLS ABI 6
+
+The `_BUS` DLS class and its runtime function have been removed. Deploy the API
+and DLS agent, including its installed plugin header, together. Plugins built
+for ABI 5 must be regenerated and rebuilt before they can run with ABI 6.
 
 ## DLS triggers
 
