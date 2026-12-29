@@ -148,7 +148,7 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "135" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    assert_master_db_field "domains" "db_version" "136" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""
@@ -233,7 +233,7 @@ if [[ -n "${NEW_DOMAIN_UUID}" ]]; then
         agents agent_server agent_dls agent_teleinfoedf agent_ups agent_meteo agent_modbus
         log_facilities agent_log_facilities
         agent_modbus_DI agent_modbus_DO agent_modbus_AI agent_modbus_AO
-        agent_shelly agent_sms agent_audio agent_audio_zones agent_audio_zone_map agent_radio agent_dmx
+        agent_shelly agent_sms agent_assistant agent_audio agent_audio_zones agent_audio_zone_map agent_radio agent_dmx
         agent_imsg agent_gpiod agent_gpiod_IO agent_phidget agent_phidget_IO
         syns dls dls_packages dls_params mappings mnemos_DI mnemos_DO
         mnemos_AI mnemos_AO mnemos_BI mnemos_MONO mnemos_WATCHDOG mnemos_CI mnemos_CH

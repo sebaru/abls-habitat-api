@@ -17,7 +17,14 @@ log_suite "Suite 06 - Intégrité des données"
 
 ADMIN_TOKEN=$(make_admin_token)
 
-assert_master_db_field "domains" "db_version" "135" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+assert_master_db_field "domains" "db_version" "136" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+ASSISTANT_TABLE=$(db_domain_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='agent_assistant';")
+_test_start
+if [[ "${ASSISTANT_TABLE}" == "1" ]]; then
+    _test_pass "Migration creates the assistant agent table"
+else
+    _test_fail "Assistant agent table missing after migration" "${ASSISTANT_TABLE}"
+fi
 RUNNING_STATUS_SCHEMA=$(db_domain_query "SELECT CONCAT(c.COLUMN_TYPE, '|', c.COLUMN_DEFAULT, '|', p.COLUMN_NAME)
     FROM information_schema.COLUMNS c JOIN information_schema.COLUMNS p
     ON p.TABLE_SCHEMA=c.TABLE_SCHEMA AND p.TABLE_NAME=c.TABLE_NAME AND p.ORDINAL_POSITION=c.ORDINAL_POSITION-1

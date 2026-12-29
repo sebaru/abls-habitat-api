@@ -49,7 +49,7 @@ fi
 # cleanup_agent_add_set: supprime les agents, plugins et serveur temporaires de la suite.
 cleanup_agent_add_set() {
     mqtt_capture_cleanup
-    for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; do
+    for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly assistant; do
         tech_id="ADD_${classe^^}"
         db_domain_query "DELETE FROM agent_${classe} WHERE agent_tech_id='${tech_id}';" >/dev/null
         db_domain_query "DELETE FROM dls WHERE tech_id='${tech_id}';" >/dev/null
@@ -59,7 +59,7 @@ cleanup_agent_add_set() {
 }
 trap cleanup_agent_add_set EXIT
 
-for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; do
+for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly assistant; do
     case "${classe}" in
         modbus)      fields='{"hostname":"add-modbus-test","watchdog":600}' ;;
         phidget)     fields='{"hostname":"add-phidget-test","password":"","serial":123}' ;;
@@ -71,6 +71,7 @@ for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; 
         imsg)        fields='{"jabber_id":"test@example.invalid","jabber_password":"test"}' ;;
         teleinfoedf) fields='{"port":"/dev/test","standard":false}' ;;
         shelly)      fields='{"hostname":"add-shelly-test","string_id":"test"}' ;;
+        assistant)   fields='{}' ;;
     esac
     tech_id="ADD_${classe^^}"
     db_domain_query "DELETE FROM agent_${classe} WHERE agent_tech_id='${tech_id}';" >/dev/null
@@ -95,6 +96,19 @@ for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; 
     assert_db_count "agent_${classe}" 1 "${classe}/add insère l'agent" "agent_tech_id='${tech_id}'"
     assert_db_field dls name "Agent créé" "${classe}/add crée le plugin" "tech_id='${tech_id}'"
     assert_db_field dls package "Agent_${classe}" "${classe}/add attribue le package" "tech_id='${tech_id}'"
+    if [[ "${classe}" == "assistant" ]]; then
+        RESPONSE=$(api_call GET "/agent/list?classe=assistant" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}")
+        assert_http_status 200 "Liste des agents assistant"
+        assert_json_array_not_empty "${RESPONSE}" "agents" "Assistant présent dans la vue agents"
+        RESPONSE=$(api_call_agent POST /run/agent/config "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" "${tech_id}" \
+            "${TEST_DOMAIN_SECRET}" '{"agent_classe":"assistant","version":"test-assistant","start_time":1}')
+        assert_http_status 200 "Configuration runtime assistant chargée"
+        assert_json_field "${RESPONSE}" "agent_tech_id" "${tech_id}" "Identité assistant chargée"
+        assert_db_field agent_assistant version "test-assistant" "Version assistant enregistrée" "agent_tech_id='${tech_id}'"
+        RESPONSE=$(api_call_agent POST /run/agent/config "${TEST_DOMAIN_UUID}" "00000000-0000-0000-0000-000000000000" "${tech_id}" \
+            "${TEST_DOMAIN_SECRET}" '{"agent_classe":"assistant","version":"test-assistant","start_time":1}')
+        assert_http_status 404 "Configuration assistant refusée sur un autre serveur"
+    fi
 
     mqtt_capture_start "${tech_id}" || { print_suite_summary "Suite 26 - Création et modification des agents"; exit 1; }
     RESPONSE=$(api_call POST "/${classe}/add" "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${payload}")
@@ -156,6 +170,14 @@ for classe in modbus phidget gpiod ups sms meteo audio imsg teleinfoedf shelly; 
     stop_new=$(mqtt_expected_command "${NEW_SERVER}" STOP "${tech_id}" "${classe}" "${NEW_SERVER_UUID}")
     mqtt_capture_assert "${classe}/set migration retour publie STOP puis RESTART" "[${stop_new},${expected}]"
     assert_db_field "agent_${classe}" server_uuid "${TEST_AGENT_UUID}" "${classe}/set restaure le serveur initial" "agent_tech_id='${tech_id}'"
+    if [[ "${classe}" == "assistant" ]]; then
+        mqtt_capture_start "${tech_id}" || { print_suite_summary "Suite 26 - Création et modification des agents"; exit 1; }
+        RESPONSE=$(api_call DELETE /agent/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "{\"agent_tech_id\":\"${tech_id}\"}")
+        assert_http_status 200 "Suppression de l'assistant"
+        mqtt_capture_assert "Suppression assistant publie STOP" "[${stop_old}]"
+        assert_db_count agent_assistant 0 "Suppression de l'agent assistant" "agent_tech_id='${tech_id}'"
+        assert_db_count dls 0 "Suppression du plugin assistant" "tech_id='${tech_id}'"
+    fi
 done
 
 payload=$(jq -cn --arg server "${TEST_AGENT_UUID}" \

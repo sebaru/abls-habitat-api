@@ -24,7 +24,7 @@ Maybe one of you may help if interested.
 
 ## Agent creation and configuration
 
-For `modbus`, `phidget`, `gpiod`, `shelly`, `sms`, `audio`, `meteo`, `ups`,
+For `modbus`, `phidget`, `gpiod`, `shelly`, `sms`, `audio`, `assistant`, `meteo`, `ups`,
 `teleinfoedf` and `imsg`, `POST /<class>/add` creates an agent and its associated
 DLS plugin. Agent identifiers must be unique across the `agents` view; an
 existing agent or plugin returns HTTP 409. Both database records are created
@@ -43,6 +43,8 @@ prevents the subsequent `RESTART`. Publication order does not acknowledge
 that the old process has actually stopped.
 Deploy the updated API and console together: creation through `/set` is no
 longer supported.
+Deploy the `Agent_assistant` DLS package from STATIC alongside the API.
+The assistant agent does not yet execute commands or handle the T_BUS.
 
 ## DLS package list
 

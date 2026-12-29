@@ -369,6 +369,8 @@ DONE=$(done_call "$(chat_request agent_detail 'MODE_JSON {"action":"agent_restar
 check $? "agent_detail refuse un autre agent"
 DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"gpiod"}')")
 assert_json_field "${DONE}" "action.classe" "gpiod" "agent_list propose le formulaire de création"
+DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"assistant"}')")
+assert_json_field "${DONE}" "action.classe" "assistant" "agent_list propose le formulaire assistant"
 db_domain_query "INSERT INTO agent_server (server_uuid, agent_tech_id, description) VALUES ('ffffffff-0000-0000-0000-0000000000bb', 'TEST_ASSIST_SERVER', 'Serveur IA');" >/dev/null
 DONE=$(done_call "$(chat_request agent_list 'MODE_JSON {"action":"agent_create","agent_tech_id":"NEW_AGENT","classe":"gpiod","server_tech_id":"TEST_ASSIST_SERVER"}')")
 assert_json_field "${DONE}" "action.server_uuid" "ffffffff-0000-0000-0000-0000000000bb" "agent_create préremplit le serveur vérifié"

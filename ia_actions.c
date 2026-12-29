@@ -301,7 +301,7 @@ end:
   { (void)user_access_level;
     const gchar *classe = IA_object_get_string ( proposal, "classe" );
     const gchar *tech_id = IA_object_get_string ( proposal, "agent_tech_id" );
-    const gchar *classes[] = { "modbus", "phidget", "gpiod", "ups", "sms", "meteo", "audio", "imsg", "teleinfoedf", "shelly" };
+    const gchar *classes[] = { "modbus", "phidget", "gpiod", "ups", "sms", "meteo", "audio", "imsg", "teleinfoedf", "shelly", "assistant" };
     gboolean valid = FALSE;
     for (guint i = 0; classe && i < G_N_ELEMENTS(classes); i++)
      { if (!strcmp ( classe, classes[i] )) valid = TRUE; }

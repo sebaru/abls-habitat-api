@@ -81,6 +81,7 @@ add_executable(abls-habitat-api
   memcache.c
   domains.c
   agent.c
+  assistant.c
   facilities.c
   server.c
   camera.c

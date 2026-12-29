@@ -39,6 +39,7 @@
  static gchar *Check_agent_classe ( gchar *agent_classe )
   { if (!agent_classe) return(NULL);
          if (!strcasecmp ( agent_classe, "modbus"      )) return ("modbus");
+    else if (!strcasecmp ( agent_classe, "assistant"   )) return ("assistant");
     else if (!strcasecmp ( agent_classe, "audio"       )) return ("audio");
     else if (!strcasecmp ( agent_classe, "imsg"        )) return ("imsg");
     else if (!strcasecmp ( agent_classe, "sms"         )) return ("sms");
@@ -205,6 +206,8 @@
      { found = Sms_load ( domain, abls_headers, RootNode ); }
     else if ( !strcasecmp ( agent_classe, "audio" ) )
      { found = Audio_load ( domain, abls_headers, RootNode ); }
+    else if ( !strcasecmp ( agent_classe, "assistant" ) )
+     { found = Assistant_load ( domain, abls_headers, RootNode ); }
     else if ( !strcasecmp ( agent_classe, "shelly" ) )
      { found = Shelly_load ( domain, abls_headers, RootNode ); }
     else if ( !strcasecmp ( agent_classe, "meteo" ) )
