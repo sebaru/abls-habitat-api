@@ -8,9 +8,11 @@ ORIGINAL_SOURCE=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10
 SOURCE='#define REQUEST <-> _TRIGGER(libelle="Demande");
 #define INPUT <-> _DI;
 #define GATE <-> _DI;
+#define LOCAL <-> _DI;
 #define OUTPUT <-> _DI;
 #define SWITCH_OUT <-> _DO;
 - REQUEST -> INPUT;
+- LOCAL -> REQUEST;
 - (REQUEST + GATE) -> OUTPUT;
 switch
  | - REQUEST -> SWITCH_OUT;
@@ -26,6 +28,7 @@ _test_start
 if [[ "${ERRORS}" == "0" && "${ROWS}" == "1" &&
       "${CODEC}" == *"Dls_data_TRIGGER_lookup("* &&
       "${CODEC}" == *"Dls_data_TRIGGER_get ( _TEST_DLS_REQUEST )"* &&
+      "${CODEC}" == *"Dls_data_TRIGGER_set_pulse ( plugin, _TEST_DLS_REQUEST )"* &&
       "${CODEC}" != *"trigger_enabled"* &&
       "${CODEC}" != *"trigger_baseline"* &&
       "${CODEC}" != *"switch_epoch"* &&
@@ -40,10 +43,10 @@ for TARGET in REQUEST TEST_DLS:REQUEST test_dls:REQUEST; do
         '{tech_id:"TEST_DLS",sourcecode:("#define REQUEST <-> _TRIGGER;\n- _TRUE -> " + $target + ";"),dry_run:true}')
     RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${OWNER_PAYLOAD}")
     _test_start
-    if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("cannot be activated by its owner"))' >/dev/null; then
-        _test_pass "L'action du propriétaire sur ${TARGET} est refusée"
+    if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null; then
+        _test_pass "L'action du propriétaire sur ${TARGET} est acceptée"
     else
-        _test_fail "L'action du propriétaire sur ${TARGET} n'a pas été refusée" "${RESPONSE}"
+        _test_fail "L'action du propriétaire sur ${TARGET} a été refusée" "${RESPONSE}"
     fi
 done
 
