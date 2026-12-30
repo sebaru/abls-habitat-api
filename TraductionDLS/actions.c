@@ -350,13 +350,7 @@
 /* Sortie: l'action générée, ou NULL                                                                                          */
 /******************************************************************************************************************************/
  struct ACTION *New_action_TRIGGER ( void *scan_instance, struct ALIAS *alias )
-  { struct DLS_TRAD *scanner = DlsScanner_get_extra ( scan_instance );
-    gchar *plugin_tech_id = Json_get_string ( scanner->PluginNode, "tech_id" );
-    if (!strcasecmp ( alias->tech_id, plugin_tech_id ))
-     { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' cannot be activated by its owner", alias->tech_id, alias->acronyme );
-       return NULL;
-     }
-    struct ACTION *action = New_action();
+  { struct ACTION *action = New_action();
     if (!action) return NULL;
     action->alors = g_strdup_printf ( "   Dls_data_TRIGGER_set_pulse ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
     return action;
@@ -611,25 +605,6 @@
     else Emettre_erreur_new ( scan_instance, "'%s:%s' is not allowed in 'input'", input->tech_id, input->acronyme );
 
     return(action);
-  }
-/******************************************************************************************************************************/
-/* New_action_tempo: Prepare une struct action avec une commande TR                                                           */
-/* Entrées: numero de la tempo, sa consigne                                                                                   */
-/* Sortie: la structure action                                                                                                */
-/******************************************************************************************************************************/
- struct ACTION *New_action_bus( void *scan_instance,struct ALIAS *alias, GList *all_options )
-  { struct ACTION *result;
-    gint taille;
-
-    struct DLS_TRAD *Dls_scanner = DlsScanner_get_extra ( scan_instance );
-    gchar *target_tech_id = Get_option_chaine ( all_options, T_TECH_ID, Json_get_string ( Dls_scanner->PluginNode, "tech_id" ) );
-    gchar *commande = Get_option_chaine ( all_options, T_COMMANDE, "" );
-    g_strcanon ( commande, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz_' ", ' ' );
-    result = New_action();
-    taille = 256+strlen(commande);
-    result->alors = New_chaine( taille );
-    g_snprintf( result->alors, taille, "  Dls_data_set_bus ( plugin, \"%s\", \"%s\" );\n", target_tech_id, commande );
-    return(result);
   }
 /******************************************************************************************************************************/
 /* New_action_tempo: Prepare une struct action avec une commande TR                                                           */

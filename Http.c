@@ -791,6 +791,8 @@
        else if (!strcasecmp ( path, "/sms/add" ))          SMS_ADD_request_post          ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/sms/set" ))          SMS_SET_request_post          ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/audio/add" ))        AUDIO_ADD_request_post        ( domain, token, path, msg, request );
+       else if (!strcasecmp ( path, "/assistant/add" ))    ASSISTANT_AGENT_ADD_request_post ( domain, token, path, msg, request );
+       else if (!strcasecmp ( path, "/assistant/set" ))    ASSISTANT_AGENT_SET_request_post ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/audio/set" ))        AUDIO_SET_request_post        ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/audio/zones/set" ))  AUDIO_ZONES_SET_request_post  ( domain, token, path, msg, request );
        else if (!strcasecmp ( path, "/audio/zone/map" ))   AUDIO_ZONE_MAP_request_post   ( domain, token, path, msg, request );

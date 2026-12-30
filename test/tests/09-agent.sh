@@ -28,7 +28,7 @@ assert_http_status 200 "GET /log/facility/list returns HTTP 200"
 assert_json_array_not_empty "${RESPONSE}" "log_facilities" "Facility catalogue available"
 FACILITIES_IN_DB=$(db_domain_query "SELECT COUNT(*) FROM log_facilities;")
 assert_json_field "${RESPONSE}" "nbr_log_facilities" "${FACILITIES_IN_DB}" "Facility count matches database"
-EXPECTED_FACILITIES='["agent","alexa","api_config","archive","audio","audit","auth","camera","config","database","distrib","dls","dls_monitor","domain","gpio","gpiod","histo","http","icons","imsg","json","local_config","log","logguer","mail","mapping","meteo","mnemo","modbus","monitor","mqtt","mqtt_api","mqtt_local","phidget","plugin","run","server","shelly","signal","sms","synoptique","tableau","teleinfoedf","ups","user","visuel"]'
+EXPECTED_FACILITIES='["agent","alexa","api_config","archive","assistant","audio","audit","auth","camera","config","database","distrib","dls","dls_monitor","domain","gpio","gpiod","histo","http","icons","imsg","json","local_config","log","logguer","mail","mapping","meteo","mnemo","modbus","monitor","mqtt","mqtt_api","mqtt_local","phidget","plugin","run","server","shelly","signal","sms","synoptique","tableau","teleinfoedf","ups","user","visuel"]'
 _test_start
 if echo "${RESPONSE}" | jq -e --argjson expected "${EXPECTED_FACILITIES}" '
     (.log_facilities | map(.log_facility)) == $expected and

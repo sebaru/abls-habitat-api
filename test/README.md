@@ -51,7 +51,7 @@ Le dossier [tests/](tests/) contient une suite Bash par catégorie. Les catégor
 | [tests/23-dls-compil-pool.sh](tests/23-dls-compil-pool.sh) | Pool de compilation DLS, filtres et concurrence |
 | [tests/25-ia-ollama.sh](tests/25-ia-ollama.sh) | Assistant IA : contextes, actions, SSE, erreurs avant/après le flux, annulation et verrou Ollama |
 | [tests/26-database-cleanup.sh](tests/26-database-cleanup.sh) | Cycle de vie du nettoyage SQL détaché |
-| [tests/26-agent-add-set.sh](tests/26-agent-add-set.sh) | Création/modification des dix classes, commandes MQTT, migrations aller/retour et rollback |
+| [tests/26-agent-add-set.sh](tests/26-agent-add-set.sh) | Création/modification des agents, commandes MQTT, migrations aller/retour et rollback |
 
 Les scripts partagent [lib/test-utils.sh](lib/test-utils.sh), tandis que [run-all-tests.sh](run-all-tests.sh) orchestre l’exécution de tous les fichiers `tests/*.sh` et écrit les rapports dans [results/](results/).
 Le lanceur et les suites lancées directement verrouillent l'environnement de test : deux exécutions concurrentes sont refusées afin d'éviter les collisions de fixtures. Les codes HTTP et corps de réponse sont enregistrés dans un répertoire temporaire propre à l'exécution.

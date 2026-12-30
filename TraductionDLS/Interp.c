@@ -237,12 +237,7 @@
 
     gchar *libelle = Get_option_chaine( alias->options, T_LIBELLE, "no libelle" );
     switch(alias->classe)
-     { case T_BUS:
-        { g_snprintf(chaine, sizeof(chaine), " static gpointer _%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
-          Emettre( Dls_scanner->scan_instance, chaine );
-          break;
-        }
-       case T_BISTABLE:
+     { case T_BISTABLE:
         { gint groupe = Get_option_entier ( alias->options, T_GROUPE, 0 );
           if (!Dls_scanner->dry_run && !strcmp(alias->tech_id, plugin_tech_id))
            { Mnemo_auto_create_BI ( Dls_scanner->domain, TRUE, plugin_tech_id, alias->acronyme, libelle, groupe ); }
@@ -886,13 +881,7 @@ end:
        gchar chaine[256];
        gboolean has_lookup = TRUE;
        switch ( alias->classe )
-        { case T_BUS:
-           { g_snprintf ( chaine, sizeof(chaine), "_%s_%s = NULL;\n", alias->tech_id, alias->acronyme );
-             Emettre ( Dls_scanner->scan_instance, chaine );
-             has_lookup = FALSE;
-             break;
-           }
-          case T_BISTABLE:
+        { case T_BISTABLE:
            { g_snprintf ( chaine, sizeof(chaine), "_%s_%s = Dls_data_BI_lookup(\"%s\", \"%s\");\n",
                           alias->tech_id, alias->acronyme, alias->tech_id, alias->acronyme );
              Emettre ( Dls_scanner->scan_instance, chaine );

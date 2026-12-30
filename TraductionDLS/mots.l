@@ -85,7 +85,6 @@ newline       [\n\r]+
 "_START"                   { yylval->val = T_START;         return T_START;         }
 "_TRUE"                    { yylval->val = T_TRUE;          return T_TRUE;          }
 "_FALSE"                   { yylval->val = T_FALSE;         return T_FALSE;         }
-"_BUS"                     { yylval->val = T_BUS;           return T_BUS;           }
 "_PID"                     { yylval->val = T_PID;           return T_PID;           }
 "_ARCSIN"                  { yylval->val = T_ARCSIN;        return T_ARCSIN;        }
 "_ARCTAN"                  { yylval->val = T_ARCTAN;        return T_ARCTAN;        }
@@ -152,8 +151,6 @@ newline       [\n\r]+
 "derangement"              { yylval->val = T_DERANGEMENT;return T_DERANGEMENT;}
 "danger"                   { yylval->val = T_DANGER;    return T_DANGER;    }
 "host"                     { yylval->val = T_HOST;      return T_HOST;      }
-"tech_id"                  { yylval->val = T_TECH_ID;   return T_TECH_ID;   }
-"commande"                 { yylval->val = T_COMMANDE;  return T_COMMANDE;  }
 "forme"                    { yylval->val = T_FORME;     return T_FORME;     }
 "badge"                    { yylval->val = T_BADGE;     return T_BADGE;     }
 "input"                    { yylval->val = T_INPUT;     return T_INPUT;     }

@@ -238,6 +238,22 @@ if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count > 0' >/dev/null
 else
     _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"
 fi
+
+for BUS_SOURCE in \
+    '#define ENVOI <-> _BUS(tech_id="DEST", commande="TEST"); - _TRUE -> ENVOI;' \
+    '- _TRUE -> _BUS(tech_id="DEST", commande="TEST");'; do
+    BUS_PAYLOAD=$(jq -cn --arg sourcecode "${BUS_SOURCE}" \
+        '{tech_id:"TEST_DLS",sourcecode:$sourcecode,dry_run:true}')
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${BUS_PAYLOAD}")
+    assert_http_status 200 "POST /dls/compil vérifie une ancienne syntaxe BUS"
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count > 0 and (.error_log | length > 0)' >/dev/null; then
+        _test_pass "Ancienne syntaxe BUS refusée avec un diagnostic"
+    else
+        _test_fail "Ancienne syntaxe BUS acceptée ou diagnostic absent" "${RESPONSE}"
+    fi
+done
+
 DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
     compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(error_log),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),

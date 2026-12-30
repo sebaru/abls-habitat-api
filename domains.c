@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 135
+ #define DOMAIN_DATABASE_VERSION 136
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -168,7 +168,7 @@
  static gboolean DOMAIN_seed_log_facilities ( struct DOMAIN *domain )
   { return DB_Write ( domain,
                       "INSERT IGNORE INTO `log_facilities` (`log_facility`) VALUES "
-                      "('agent'),('alexa'),('api_config'),('archive'),('audio'),('audit'),('auth'),"
+                      "('agent'),('alexa'),('api_config'),('archive'),('assistant'),('audio'),('audit'),('auth'),"
                       "('camera'),('config'),('database'),('distrib'),('dls'),('dls_monitor'),"
                       "('domain'),('gpio'),('gpiod'),('histo'),('http'),('icons'),('imsg'),"
                       "('json'),('local_config'),('log'),('logguer'),('mail'),('mapping'),"
@@ -177,7 +177,6 @@
                       "('signal'),('sms'),('synoptique'),('tableau'),('teleinfoedf'),"
                       "('ups'),('user'),('visuel')" );
   }
-
 /******************************************************************************************************************************/
 /* DOMAIN_create_domainDB: Création du schéma de base de données pour le domein_uuid en parametre                             */
 /* Entrée: UUID                                                                                                               */
@@ -414,6 +413,23 @@
                "CONSTRAINT `fk_agent_sms_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=INNODB  DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000 ;" );
 
+    if (!DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `agent_assistant` ("
+               "`assistant_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+               "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`enable` BOOLEAN NOT NULL DEFAULT 1,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "CONSTRAINT `fk_agent_assistant_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" )) return;
 /*--------------------------------------------------------- Audio ------------------------------------------------------------*/
     DB_Write ( domain,
                "CREATE TABLE IF NOT EXISTS `agent_audio` ("
@@ -2424,12 +2440,33 @@
      { if (!DB_Write ( domain, "ALTER TABLE `dls` ADD COLUMN IF NOT EXISTS `running_status` "
                                "VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'never started' AFTER `enable`" )) return;
      }
+    if (db_version<136)
+     { if (!DB_Write ( domain,
+               "CREATE TABLE IF NOT EXISTS `agent_assistant` ("
+               "`assistant_id` INT(11) PRIMARY KEY AUTO_INCREMENT,"
+               "`server_uuid` VARCHAR(37) COLLATE utf8_unicode_ci NOT NULL,"
+               "`date_create` DATETIME NOT NULL DEFAULT NOW(),"
+               "`mqtt_local_connected` BOOLEAN NOT NULL DEFAULT 0,"
+               "`agent_tech_id` VARCHAR(32) COLLATE utf8_unicode_ci UNIQUE NOT NULL DEFAULT '',"
+               "`description` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT '',"
+               "`enable` BOOLEAN NOT NULL DEFAULT 1,"
+               "`start_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`heartbeat_time` DATETIME NOT NULL DEFAULT NOW(),"
+               "`agent_alive` BOOLEAN NOT NULL DEFAULT 0,"
+               "`version` VARCHAR(32) NOT NULL DEFAULT 'none',"
+               "`log_level` INT(11) NOT NULL DEFAULT 6,"
+               "`agent_status` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'waiting for agent start',"
+               "CONSTRAINT `fk_agent_assistant_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
+               ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" )) return;
+       if (!DOMAIN_seed_log_facilities ( domain )) return;
+     }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,
                "CREATE OR REPLACE VIEW agents AS "
                "SELECT server_uuid, 'server'      AS agent_classe, agent_tech_id, TRUE AS enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_server UNION "
                "SELECT server_uuid, 'shelly'      AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_shelly  UNION "
                "SELECT server_uuid, 'modbus'      AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_modbus  UNION "
+               "SELECT server_uuid, 'assistant'   AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_assistant UNION "
                "SELECT server_uuid, 'audio'       AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_audio  UNION "
                "SELECT server_uuid, 'imsg'        AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_imsg  UNION "
                "SELECT server_uuid, 'sms'         AS agent_classe, agent_tech_id, enable, log_level, description, mqtt_local_connected, start_time, version, heartbeat_time, agent_alive, agent_status FROM agent_sms  UNION "
