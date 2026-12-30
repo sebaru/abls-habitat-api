@@ -99,9 +99,10 @@ branch is selected.
 
 `dls.running_status` is a `VARCHAR(128)` immediately after `enable`, defaulting
 to `never started`. Agents report it on `<domain_uuid>/DLS_STATUS/<tech_id>`
-with `retain=false`: `Running` after successful loading of an enabled module,
-`not running` when disabled, `stopped` after clean unloading (including agent
-shutdown), or a load-error diagnostic.
+with `retain=false`: `Running` when enabled and mapped (possibly before
+initialization), `Not mapped` when enabled but missing aliases, `Not running`
+when disabled, `unloaded` after clean unloading (including agent shutdown), or
+a load-error diagnostic.
 Missing fields leave the stored status unchanged; empty, non-string or
 overlong values are rejected and logged.
 
