@@ -879,7 +879,6 @@ end:
         { Emettre_erreur_new ( Dls_scanner->scan_instance, "Warning: %s not used", alias->acronyme ); }
 
        gchar chaine[256];
-       gboolean has_lookup = TRUE;
        switch ( alias->classe )
         { case T_BISTABLE:
            { g_snprintf ( chaine, sizeof(chaine), "_%s_%s = Dls_data_BI_lookup(\"%s\", \"%s\");\n",
@@ -972,14 +971,10 @@ end:
              break;
            }
           default :
-           { Emettre ( Dls_scanner->scan_instance, "/*error*/\n mapped = FALSE;\n" );
-             has_lookup = FALSE;
-           }
+           { Emettre ( Dls_scanner->scan_instance, "/*error*/\n mapped = FALSE;\n" ); }
         }
-       if (has_lookup) /* has_lookup a virer quand on spprimera les T_BUS */
-        { g_snprintf ( chaine, sizeof(chaine), "if (!_%s_%s) mapped = FALSE;\n", alias->tech_id, alias->acronyme );
-          Emettre ( Dls_scanner->scan_instance, chaine );
-        }
+       g_snprintf ( chaine, sizeof(chaine), "if (!_%s_%s) mapped = FALSE;\n", alias->tech_id, alias->acronyme );
+       Emettre ( Dls_scanner->scan_instance, chaine );
        liste = liste->next;
      }
     Emettre( Dls_scanner->scan_instance, "return(mapped);\n}\n" );
