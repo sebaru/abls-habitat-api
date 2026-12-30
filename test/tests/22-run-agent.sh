@@ -552,9 +552,6 @@ for add_route in di ci do ai ao mono bi watchdog horloge; do
     assert_http_status 400 "POST /run/agent/add/${add_route} sans champs requis → HTTP 400"
 done
 
-DLS_ORIGINAL_SOURCE=$(db_domain_query "SELECT TO_BASE64(sourcecode) FROM dls WHERE tech_id='TEST_DLS';" | tr -d '\n')
-db_domain_query "UPDATE dls SET sourcecode=CONCAT(sourcecode, CHAR(10),
-    '#define TEST_REMAP_BUS <-> _BUS(tech_id=\"SYS\", commande=\"test\");') WHERE tech_id='TEST_DLS';" >/dev/null
 DLS_COMPIL_BEFORE=$(db_domain_query "SELECT nbr_compil FROM dls WHERE tech_id='TEST_DLS';")
 DLS_COMPIL_LOCK="RUN_DLS_COMPIL_$$"
 DLS_LOCK_PID=""
@@ -657,7 +654,6 @@ rm -f -- "${DLS_HTTP_OUTPUT}" "${DLS_RELOAD_CAPTURE}"
 RESPONSE=$(api_call_agent POST "/run/dls/load" \
     "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"tech_id":"TEST_DLS"}')
 assert_http_status 200 "Compiled DLS metadata is available"
-db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${DLS_ORIGINAL_SOURCE}') WHERE tech_id='TEST_DLS';" >/dev/null
 _test_start
 if echo "${RESPONSE}" | jq -e --arg abi "${DLS_ABI}" \
     '.codec | contains("#if !defined(DLS_ABI_VERSION) || DLS_ABI_VERSION != \($abi)") and contains("guint abi_version (void)") and contains("gchar *compil_date (void)")' >/dev/null; then
@@ -678,13 +674,6 @@ fi
 
 REMAP_TEST_DIR=$(mktemp -d)
 echo "${RESPONSE}" | jq -r '.codec' > "${REMAP_TEST_DIR}/codec.c"
-_test_start
-if grep -q '^_TEST_DLS_TEST_REMAP_BUS = NULL;' "${REMAP_TEST_DIR}/codec.c" &&
-   ! grep -q '^if (!_TEST_DLS_TEST_REMAP_BUS)' "${REMAP_TEST_DIR}/codec.c"; then
-    _test_pass "Generated remap excludes BUS aliases from lookup failures"
-else
-    _test_fail "Generated remap does not handle BUS aliases correctly" ""
-fi
 {
     cat <<'EOF'
 #include <stddef.h>

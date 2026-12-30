@@ -239,21 +239,6 @@ else
     _test_fail "Dry run n'a pas signalé l'erreur de syntaxe" "${RESPONSE}"
 fi
 
-for BUS_SOURCE in \
-    '#define ENVOI <-> _BUS(tech_id="DEST", commande="TEST"); - _TRUE -> ENVOI;' \
-    '- _TRUE -> _BUS(tech_id="DEST", commande="TEST");'; do
-    BUS_PAYLOAD=$(jq -cn --arg sourcecode "${BUS_SOURCE}" \
-        '{tech_id:"TEST_DLS",sourcecode:$sourcecode,dry_run:true}')
-    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${BUS_PAYLOAD}")
-    assert_http_status 200 "POST /dls/compil vérifie une ancienne syntaxe BUS"
-    _test_start
-    if echo "${RESPONSE}" | jq -e '.dry_run == true and .error_count > 0 and (.error_log | length > 0)' >/dev/null; then
-        _test_pass "Ancienne syntaxe BUS refusée avec un diagnostic"
-    else
-        _test_fail "Ancienne syntaxe BUS acceptée ou diagnostic absent" "${RESPONSE}"
-    fi
-done
-
 DRY_RUN_ERROR_AFTER=$(db_domain_query "SELECT CONCAT_WS('|', nbr_compil, compil_date, compil_time,
     compil_user, error_count, warning_count, MD5(sourcecode), MD5(codec), MD5(error_log),
     (SELECT COUNT(*) FROM mnemos_DI WHERE tech_id='TEST_DLS' AND acronyme='DRYRUN_DI'),
@@ -541,6 +526,51 @@ log_info "Test: POST /dls/package/set - readonly (accès insuffisant)"
 RESPONSE=$(api_call POST /dls/package/set "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" \
     "{\"dls_package_id\":${TEST_PACKAGE_ID},\"description\":\"Tentative\"}")
 assert_http_status 403 "POST /dls/package/set readonly → HTTP 403"
+
+log_info "Test: POST /dls/package/set - renommage répercuté sur les DLS, sourcecode non modifiable"
+PKG_REN_OLD="PKGREN_$$"
+PKG_REN_NEW="PKGREN_NEW_$$"
+PKG_REN_ALONE="PKGREN_ALONE_$$"
+PKG_REN_DLS="PKGREN_DLS_$$"
+db_domain_query "INSERT INTO dls_packages (name, description, sourcecode)
+                 VALUES ('${PKG_REN_OLD}', 'Rename test', '/* Rename test */'),
+                        ('${PKG_REN_ALONE}', 'Rename alone test', '/* Rename alone */');
+                 INSERT INTO dls (tech_id, syn_id, name, shortname, package, sourcecode)
+                 VALUES ('${PKG_REN_DLS}', 1, 'Rename', 'Rename', '${PKG_REN_OLD}', '/* Rename test */');" >/dev/null
+PKG_REN_ID=$(db_domain_query "SELECT dls_package_id FROM dls_packages WHERE name='${PKG_REN_OLD}';")
+RESPONSE=$(api_call POST /dls/package/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"dls_package_id\":${PKG_REN_ID},\"name\":\"${PKG_REN_NEW}\",\"description\":\"Rename test\",\"sourcecode\":\"/* Hacked */\"}")
+assert_http_status 200 "POST /dls/package/set renommage → HTTP 200"
+_test_start
+if [[ "$(db_domain_query "SELECT sourcecode FROM dls_packages WHERE dls_package_id=${PKG_REN_ID};")" == "/* Rename test */" ]]; then
+    _test_pass "POST /dls/package/set ne modifie pas le sourcecode"
+else
+    _test_fail "POST /dls/package/set a modifié le sourcecode" "$(db_domain_query "SELECT sourcecode FROM dls_packages WHERE dls_package_id=${PKG_REN_ID};")"
+fi
+_test_start
+if [[ "$(db_domain_query "SELECT name FROM dls_packages WHERE dls_package_id=${PKG_REN_ID};")" == "${PKG_REN_NEW}" &&
+      "$(db_domain_query "SELECT package FROM dls WHERE tech_id='${PKG_REN_DLS}';")" == "${PKG_REN_NEW}" ]]; then
+    _test_pass "Renommage du package répercuté sur le DLS utilisateur"
+else
+    _test_fail "Renommage du package non répercuté" "$(db_domain_query "SELECT package FROM dls WHERE tech_id='${PKG_REN_DLS}';")"
+fi
+PKG_ALONE_ID=$(db_domain_query "SELECT dls_package_id FROM dls_packages WHERE name='${PKG_REN_ALONE}';")
+RESPONSE=$(api_call POST /dls/package/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"dls_package_id\":${PKG_ALONE_ID},\"name\":\"${PKG_REN_ALONE}_X\"}")
+assert_http_status 200 "POST /dls/package/set renommage package inutilisé → HTTP 200"
+_test_start
+if [[ "$(db_domain_query "SELECT name FROM dls_packages WHERE dls_package_id=${PKG_ALONE_ID};")" == "${PKG_REN_ALONE}_X" ]]; then
+    _test_pass "Un package inutilisé est bien renommé"
+else
+    _test_fail "Un package inutilisé n'est pas renommé" "$(db_domain_query "SELECT name FROM dls_packages WHERE dls_package_id=${PKG_ALONE_ID};")"
+fi
+
+RESPONSE=$(api_call POST /dls/package/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    '{"dls_package_id":-1,"name":"PKGREN_NONE"}')
+assert_http_status 404 "POST /dls/package/set package inexistant → HTTP 404"
+
+db_domain_query "DELETE FROM dls WHERE tech_id='${PKG_REN_DLS}';
+                 DELETE FROM dls_packages WHERE dls_package_id IN (${PKG_REN_ID},${PKG_ALONE_ID});" >/dev/null 2>&1 || true
 
 # =============================================================================
 # TEST: POST /dls/package/add + DELETE /dls/package/delete

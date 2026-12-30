@@ -81,29 +81,40 @@
   }
 /******************************************************************************************************************************/
 /* DLS_PACKAGE_SET_request_post: Appelé depuis libsoup pour éditer un package                                                 */
-/* Entrée: Les paramètres libsoup                                                                                             */
+/* Entrée: Les paramètres libsoup. Un renommage est répercuté sur les DLS utilisateurs. Le sourcecode n'est pas modifiable    */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void DLS_PACKAGE_SET_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   { gboolean retour = TRUE;
+    gboolean renamed = FALSE;
     if (!Http_is_authorized ( domain, token, path, msg, 6 )) return;
     Http_print_request ( domain, token, path );
     /*gint user_access_level = Json_get_int ( token, "access_level" );*/
 
-    if (Http_fail_if_has_not ( domain, path, msg, request, "dls_package_id" )) return;
+    if (Http_fail_if_invalid_int ( domain, path, msg, request, "dls_package_id" )) return;
+    if (Json_has_member ( request, "name" ) &&
+        Http_fail_if_invalid_string ( domain, path, msg, request, "name" )) return;
     JsonNode *RootNode = Http_json_node_create (msg);
     if (!RootNode) return;
 
     gint dls_package_id = Json_get_int ( request, "dls_package_id" );
 
-    if (Json_has_member ( request, "name" ))
-     { gchar *name = Normaliser_chaine ( Json_get_string( request, "name" ) );
+    if (!DB_Read ( domain, RootNode, NULL, "SELECT name FROM dls_packages WHERE dls_package_id='%d'", dls_package_id ))
+     { Http_Send_json_response ( msg, FALSE, domain->mysql_last_error, RootNode ); return; }
+    if (!Json_has_member ( RootNode, "name" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Package not found", RootNode ); return; }
+
+    gchar *new_name = (Json_has_member ( request, "name" ) ? Json_get_string ( request, "name" ) : NULL);
+    if (new_name && strcmp ( new_name, Json_get_string ( RootNode, "name" ) ))
+     { gchar *name = Normaliser_chaine ( new_name );
        if (name)
-        { retour &= DB_Write ( domain, "UPDATE dls_packages AS p INNER JOIN dls AS d ON p.name = d.package "
+        { /* LEFT JOIN: le package doit être renommé même si aucun DLS ne l'utilise */
+          retour &= DB_Write ( domain, "UPDATE dls_packages AS p LEFT JOIN dls AS d ON p.name = d.package "
                                        "SET p.name='%s', d.package='%s' WHERE p.dls_package_id='%d'", name, name, dls_package_id );
           g_free(name);
+          renamed = retour;
         }
-       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Name Error", dls_package_id );
+       else { Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Name Error", dls_package_id ); retour = FALSE; }
      }
 
     if (Json_has_member ( request, "description" ))
@@ -115,19 +126,14 @@
        else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Description Error", dls_package_id );
      }
 
-    if (Json_has_member ( request, "sourcecode" ))
-     { gchar *sourcecode = Normaliser_chaine ( Json_get_string( request, "sourcecode" ) );
-       if (sourcecode)
-        { retour &= DB_Write ( domain, "UPDATE dls_packages SET description='%s' WHERE dls_package_id='%d'", sourcecode, dls_package_id );
-          g_free(sourcecode);
-        }
-       else Info ( __func__, "dls", domain->uuid, LOG_ERR, "'%05d': Normalize Sourcecode Error", dls_package_id );
+    DB_Cache_invalidate ( domain );
+    if (renamed)
+     { Json_add_string ( RootNode, "name", new_name );
+       Audit_log ( domain, token, "DLS", "Package %d renamed to '%s'", dls_package_id, new_name );
      }
 
     if (!retour) { Http_Send_json_response ( msg, retour, domain->mysql_last_error, RootNode ); }
-    else { DB_Cache_invalidate ( domain );
-           Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
-         }
+    else Http_Send_json_response ( msg, SOUP_STATUS_OK, "DLS package changed", RootNode );
   }
 /******************************************************************************************************************************/
 /* DLS_PACKAGE_SAVE_request_post: Appelé depuis libsoup pour éditer un package                                                */
