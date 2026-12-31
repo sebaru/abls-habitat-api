@@ -306,14 +306,34 @@ assert_http_status 403 "POST /user/get readonly → HTTP 403"
 # =============================================================================
 # TEST: POST /user/set_gps - Mise à jour de la position GPS
 # =============================================================================
-log_info "Test: POST /user/set_gps - user standard"
+log_info "Test: POST /user/set_gps - grant sur le domaine"
+GPS_PAYLOAD='{"latitude":48.8566,"longitude":2.3522}'
+GPS_COUNT_SQL="SELECT COUNT(*) FROM users_gps WHERE user_uuid IN ('11111111-0000-0000-0000-000000000001', '${TEST_DISABLED_UUID}');"
+GPS_BEFORE=$(db_query "${GPS_COUNT_SQL}" master)
+RESPONSE=$(api_call POST /user/set_gps "${NO_GRANT_TOKEN}" "${TEST_DOMAIN_UUID}" "${GPS_PAYLOAD}")
+assert_http_status 401 "POST /user/set_gps sans grant"
+RESPONSE=$(api_call POST /user/set_gps "${DISABLED_TOKEN}" "${TEST_DOMAIN_UUID}" "${GPS_PAYLOAD}")
+assert_http_status 401 "POST /user/set_gps utilisateur désactivé"
+_test_start
+if [[ "${GPS_BEFORE}" =~ ^[0-9]+$ && "$(db_query "${GPS_COUNT_SQL}" master)" == "${GPS_BEFORE}" ]]; then
+    _test_pass "POST /user/set_gps refusé sans insertion en base"
+else
+    _test_fail "POST /user/set_gps refusé : nombre de positions modifié ou illisible"
+fi
+
+RESPONSE=$(api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"user_uuid\":\"${TEST_READONLY_UUID}\",\"access_level\":0}")
+assert_http_status 200 "Préparation du grant de niveau 0"
+RESPONSE=$(api_call POST /user/set_gps "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" "${GPS_PAYLOAD}")
+assert_http_status 200 "POST /user/set_gps avec grant de niveau 0"
+RESPONSE=$(api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"user_uuid\":\"${TEST_READONLY_UUID}\",\"access_level\":1}")
+assert_http_status 200 "Restauration du niveau en lecture seule"
+
+RESPONSE=$(api_call POST /user/set_gps "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" "${GPS_PAYLOAD}")
+assert_http_status 200 "POST /user/set_gps niveau 6"
+
 # L'API enregistre la position de l'utilisateur du token (sub)
-RESPONSE=$(api_call POST /user/set_gps "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"latitude":48.8566,"longitude":2.3522}')
-
-assert_http_status 200 "POST /user/set_gps → HTTP 200"
-
-# Vérifier l'upsert en BD
 GPS_LAT=$(db_query "SELECT ROUND(latitude, 2) FROM users_gps WHERE user_uuid='${TEST_USER_UUID}' ORDER BY date_time DESC LIMIT 1;" master)
 _test_start
 if [[ "${GPS_LAT}" == "48.86" ]]; then

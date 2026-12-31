@@ -84,14 +84,25 @@ assert_http_status 403 "GET /audit_log/list readonly → HTTP 403"
 # TEST: POST /api/reload_icons - Recharger les icônes depuis le disque
 # =============================================================================
 log_info "Test: POST /api/reload_icons"
-RESPONSE=$(api_call POST /api/reload_icons "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{}')
+NO_GRANT_TOKEN=$(generate_jwt "11111111-0000-0000-0000-000000000001" "no-grant@test.invalid")
+RESPONSE=$(api_call POST /api/reload_icons "${NO_GRANT_TOKEN}" "${TEST_DOMAIN_UUID}" '{}')
+assert_http_status 401 "POST /api/reload_icons sans grant"
+RESPONSE=$(api_call POST /api/reload_icons "$(make_disabled_token)" "${TEST_DOMAIN_UUID}" '{}')
+assert_http_status 401 "POST /api/reload_icons utilisateur désactivé"
+RESPONSE=$(api_call POST /api/reload_icons "$(make_user_token)" "${TEST_DOMAIN_UUID}" '{}')
+assert_http_status 403 "POST /api/reload_icons niveau 6"
 
-_test_start
-if [[ "${LAST_HTTP_CODE}" == "200" ]]; then
-    _test_pass "POST /api/reload_icons → HTTP 200"
-else
-    _test_fail "POST /api/reload_icons" "attendu: 200, reçu: ${LAST_HTTP_CODE}"
-fi
+RESPONSE=$(api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"user_uuid\":\"${TEST_READONLY_UUID}\",\"access_level\":7}")
+assert_http_status 200 "Préparation du niveau 7"
+RESPONSE=$(api_call POST /api/reload_icons "${READONLY_TOKEN}" "${TEST_DOMAIN_UUID}" '{}')
+assert_http_status 200 "POST /api/reload_icons niveau 7"
+RESPONSE=$(api_call POST /user/set "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
+    "{\"user_uuid\":\"${TEST_READONLY_UUID}\",\"access_level\":1}")
+assert_http_status 200 "Restauration du niveau en lecture seule"
+
+RESPONSE=$(api_call POST /api/reload_icons "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{}')
+assert_http_status 200 "POST /api/reload_icons niveau 9"
 
 # =============================================================================
 # TEST: DELETE /visuels/delete - Supprimer les visuels en mémoire

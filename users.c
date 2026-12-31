@@ -254,12 +254,12 @@ end_user:
     Http_Send_json_response ( msg, SOUP_STATUS_OK, "User modified", NULL );
   }
 /******************************************************************************************************************************/
-/* USER_SET_GPS_request_post: Modifie la position d'un utilisateur d'un domain                                                */
-/* Entrée: Les paramètres libsoup                                                                                             */
+/* USER_SET_GPS_request_post: Enregistre et publie la position de l'utilisateur autorisé sur le domaine                       */
+/* Entrées: le domaine, le token, le chemin, le message et les coordonnées GPS                                                 */
 /* Sortie: néant                                                                                                              */
 /******************************************************************************************************************************/
  void USER_SET_GPS_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
-  {
+  { if (!Http_is_authorized ( domain, token, path, msg, 0 )) return;
     Http_print_request ( domain, token, path );
     if (Http_fail_if_has_not ( domain, path, msg, request, "latitude")) return;
     if (Http_fail_if_has_not ( domain, path, msg, request, "longitude")) return;
