@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Capture des commandes MQTT d'un agent, après acquittement de l'abonnement.
+# Capture des messages MQTT du domaine de test, après acquittement de l'abonnement.
 
-# mqtt_capture_start: ouvre la capture des commandes pour l'identifiant fourni.
+# mqtt_capture_start: ouvre la capture des commandes pour l'identifiant d'agent fourni.
 # Retourne 1 si l'abonnement MQTT ne peut pas être confirmé.
 mqtt_capture_start() {
-    local agent="$1" attempt
+    mqtt_capture_start_topic "AGENT/+/+/$1"
+}
+
+# mqtt_capture_start_topic: ouvre la capture sur un filtre de topic relatif au domaine de test
+# (sans le préfixe UUID). Retourne 1 si l'abonnement MQTT ne peut pas être confirmé.
+mqtt_capture_start_topic() {
+    local filter="$1" attempt
     MQTT_CAPTURE_FILE=$(mktemp) || return 1
     stdbuf -oL -eL mosquitto_sub -V mqttv311 -h 127.0.0.1 -p "${MQTT_PORT:-11883}" \
-        -R -d -v -t "${TEST_DOMAIN_UUID}/AGENT/+/+/${agent}" \
+        -R -d -v -t "${TEST_DOMAIN_UUID}/${filter}" \
         >"${MQTT_CAPTURE_FILE}" 2>&1 &
     MQTT_CAPTURE_PID=$!
     for ((attempt=0; attempt<100; attempt++)); do
@@ -18,7 +24,7 @@ mqtt_capture_start() {
         sleep 0.05
     done
     _test_start
-    _test_fail "Abonnement MQTT pour ${agent}" "$(cat "${MQTT_CAPTURE_FILE}")"
+    _test_fail "Abonnement MQTT pour ${filter}" "$(cat "${MQTT_CAPTURE_FILE}")"
     mqtt_capture_cleanup
     return 1
 }
@@ -50,7 +56,7 @@ mqtt_capture_assert() {
     kill "${MQTT_CAPTURE_PID}" 2>/dev/null || true
     wait "${MQTT_CAPTURE_PID}" 2>/dev/null || true
     MQTT_CAPTURE_PID=""
-    messages=$(jq -Rsc --arg prefix "${TEST_DOMAIN_UUID}/AGENT/" '
+    messages=$(jq -Rsc --arg prefix "${TEST_DOMAIN_UUID}/" '
         split("\n") | map(select(startswith($prefix)) |
         capture("^(?<topic>[^ ]+)( (?<raw>.*))?$") |
         {topic, payload: (try (.raw | fromjson) catch null)})

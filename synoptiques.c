@@ -26,6 +26,7 @@
  */
 
 /************************************************** Prototypes de fonctions ***************************************************/
+ #include <math.h>
  #include "Http.h"
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
 
@@ -198,53 +199,70 @@
     Json_unref(RootNode);
   }
 /******************************************************************************************************************************/
-/* SYNOPTIQUE_SET_CADRAN_request_post: Modification de la valeur d'un cadran (registre cible via input_tech_id/input_acronyme)*/
-/* Entrées: les elements libsoup                                                                                              */
+/* SYNOPTIQUE_SET_CADRAN_request_post: Saisie IHM d'un cadran rw, publiée vers l'agent DLS sur                               */
+/*                                     SYNOPTIQUE/SET_CADRAN/<tech_id>/<acronyme> du registre cible                           */
+/* Entrées: les elements libsoup. Le cadran doit cibler un _REGISTRE et être rw, ni disable ni noshow dans son état courant.  */
+/*          La valeur (nombre fini) est écrêtée entre minimum et maximum                                                     */
 /* Sortie : néant                                                                                                             */
 /******************************************************************************************************************************/
  void SYNOPTIQUE_SET_CADRAN_request_post ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request )
   {
     Http_print_request ( domain, token, path );
+    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" ))   return;
     if (Http_fail_if_invalid_acronyme ( domain, path, msg, request, "acronyme" )) return;
-    if (Http_fail_if_has_not ( domain, path, msg, request, "valeur" ))   return;
 
-    if (Http_fail_if_invalid_tech_id ( domain, path, msg, request, "tech_id" )) return;
-    gchar *tech_id = Json_get_string ( request, "tech_id" );
+    gboolean checked;
+    gdouble valeur = Json_check_and_get_double ( request, "valeur", &checked );
+    if (!checked) valeur = 1.0 * Json_check_and_get_int ( request, "valeur", &checked );
+    if (!checked || !isfinite ( valeur ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "valeur must be a finite number", NULL ); return; }
+
+    gchar *tech_id  = Json_get_string ( request, "tech_id" );
     gchar *acronyme = Json_get_string ( request, "acronyme" );
 
     JsonNode *RootNode = Http_json_node_create ( msg );
     if (!RootNode) return;
 
-    DB_Read ( domain, RootNode, NULL, "SELECT syns.access_level, v.libelle, v.minimum, v.maximum, "
-                                      "v.input_tech_id, v.input_acronyme FROM mnemos_VISUEL AS v "
-                                      "INNER JOIN dls USING(tech_id) "
-                                      "INNER JOIN syns USING(syn_id) "
-                                      "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme );
-    if (Json_has_member ( RootNode, "access_level" ))
-     { gint access_level = Json_get_int ( RootNode, "access_level" );
-       if (Http_is_authorized ( domain, token, path, msg, access_level ))
-        { gdouble valeur  = Json_get_double ( request, "valeur" );
-          gdouble minimum = Json_get_double ( RootNode, "minimum" );
-          gdouble maximum = Json_get_double ( RootNode, "maximum" );
-          if (valeur < minimum) valeur = minimum;                                                    /* Écrêtage côté serveur */
-          if (valeur > maximum) valeur = maximum;
+    if (!DB_Read ( domain, RootNode, NULL,
+                   "SELECT syns.access_level, v.libelle, v.minimum, v.maximum, v.input_tech_id, v.input_acronyme, "
+                   "(r.acronyme IS NOT NULL) AS is_registre FROM mnemos_VISUEL AS v "
+                   "INNER JOIN dls USING(tech_id) "
+                   "INNER JOIN syns USING(syn_id) "
+                   "LEFT JOIN mnemos_REGISTRE AS r ON (r.tech_id = v.input_tech_id AND r.acronyme = v.input_acronyme) "
+                   "WHERE v.tech_id='%s' AND v.acronyme='%s'", tech_id, acronyme ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Database error", NULL ); goto end; }
 
-          gchar *input_tech_id  = Json_get_string ( RootNode, "input_tech_id" );
-          gchar *input_acronyme = Json_get_string ( RootNode, "input_acronyme" );
+    if (!Json_has_member ( RootNode, "access_level" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown visuel", NULL ); goto end; }
 
-          JsonNode *MqttNode = Json_create();
-          if (MqttNode)
-           { Json_add_double ( MqttNode, "valeur", valeur );
-             MQTT_Send_to_domain ( domain, MqttNode, "SET/R/%s/%s", input_tech_id, input_acronyme );
-             Json_unref(MqttNode);
-           } else Info ( __func__, "synoptique", domain->uuid, LOG_ERR,
-                            "Memory error for tech_id = '%s' and acronyme = '%s'", input_tech_id, input_acronyme );
+    if (!Http_is_authorized ( domain, token, path, msg, Json_get_int ( RootNode, "access_level" ) )) goto end;
 
-          Audit_log ( domain, token, "SYNOPTIQUE", "Set cadran '%s' à %g",
-                      Json_get_string ( RootNode, "libelle" ), valeur );
-          Http_Send_json_response ( msg, SOUP_STATUS_OK, "Cadran set", NULL );
-        } else Http_Send_json_response ( msg, SOUP_STATUS_UNAUTHORIZED, "Access denied", NULL );
-     } else Http_Send_json_response ( msg, SOUP_STATUS_NOT_FOUND, "Unknown visuel", NULL );
+    if (!Json_get_int ( RootNode, "is_registre" ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_BAD_REQUEST, "Cadran input is not a REGISTRE", NULL ); goto end; }
+
+    if (!VISUEL_is_writable ( domain, tech_id, acronyme ))
+     { Http_Send_json_response ( msg, SOUP_STATUS_FORBIDDEN, "Cadran is not writable", NULL ); goto end; }
+
+    gdouble minimum = Json_get_double ( RootNode, "minimum" );
+    gdouble maximum = Json_get_double ( RootNode, "maximum" );
+    if (valeur < minimum) valeur = minimum;                                                          /* Écrêtage côté serveur */
+    if (valeur > maximum) valeur = maximum;
+
+    gchar *input_tech_id  = Json_get_string ( RootNode, "input_tech_id" );
+    gchar *input_acronyme = Json_get_string ( RootNode, "input_acronyme" );
+
+    JsonNode *MqttNode = Json_create();
+    if (!MqttNode)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Memory error", NULL ); goto end; }
+    Json_add_double ( MqttNode, "valeur", valeur );
+    gboolean published = MQTT_Send_to_domain ( domain, MqttNode, "SYNOPTIQUE/SET_CADRAN/%s/%s", input_tech_id, input_acronyme );
+    Json_unref(MqttNode);
+    if (!published)
+     { Http_Send_json_response ( msg, SOUP_STATUS_INTERNAL_SERVER_ERROR, "Unable to publish to DLS agent", NULL ); goto end; }
+
+    Audit_log ( domain, token, "SYNOPTIQUE", "Set cadran '%s' à %g", Json_get_string ( RootNode, "libelle" ), valeur );
+    Http_Send_json_response ( msg, SOUP_STATUS_OK, "Cadran set", NULL );
+end:
     Json_unref(RootNode);
   }
 /******************************************************************************************************************************/

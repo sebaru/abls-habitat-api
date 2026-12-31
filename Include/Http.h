@@ -158,6 +158,7 @@
  extern void VISUEL_Unload_all ( struct DOMAIN *domain );
  extern gint VISUEL_get_count ( struct DOMAIN *domain );
  extern void VISUEL_Add_etats_to_json ( struct DOMAIN *domain, JsonNode *RootNode, gchar *array_name );
+ extern gboolean VISUEL_is_writable ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme );
  extern void VISUEL_DELETE_request ( struct DOMAIN *domain, JsonNode *token, const char *path, SoupServerMessage *msg, JsonNode *request );
  extern void VISUEL_Update_tree_by_tech_id ( struct DOMAIN *domain, gchar *tech_id_src );
 

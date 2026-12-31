@@ -12,8 +12,10 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/test-utils.sh"
+source "${SCRIPT_DIR}/../lib/mqtt-test-utils.sh"
 
 log_suite "Suite 08 - Synoptiques"
+trap 'mqtt_capture_cleanup; test_run_cleanup_state' EXIT
 
 ADMIN_TOKEN=$(make_admin_token)
 USER_TOKEN=$(make_user_token)
@@ -47,13 +49,131 @@ else
     _test_fail "GET /syn/list nombre incohérent" "API=${SYNS_IN_API}, BD=${SYNS_IN_DB}"
 fi
 
-log_info "Test: POST /syn/set_cadran - réglage d'un visuel de test"
-db_domain_query "INSERT INTO mnemos_VISUEL (tech_id, acronyme, forme, libelle, used) \
-    VALUES ('TEST_DLS', 'TEST_VISUEL', 'rectangle', 'Mnémo VISUEL de test', 1) \
-    ON DUPLICATE KEY UPDATE used=1;" >/dev/null
-RESPONSE=$(api_call POST /syn/set_cadran "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" \
-    '{"tech_id":"TEST_DLS","acronyme":"TEST_VISUEL","valeur":50}')
-assert_http_status 200 "POST /syn/set_cadran → HTTP 200"
+# =============================================================================
+# TEST: POST /syn/set_cadran - cadran rw → SYNOPTIQUE/SET_CADRAN → registre de l'agent DLS
+# =============================================================================
+log_info "Test: POST /syn/set_cadran - compilation d'un cadran rw sur _REGISTRE"
+CADRAN_SOURCE='#define CONSIGNE <-> _R(libelle="Consigne");
+#define MESURE <-> _AI(libelle="Mesure");
+#define VERROU <-> _B(libelle="Verrouillage");
+#define SAISIE <-> _I(input=CONSIGNE, min=10, max=30, rw=1);
+#define SAISIE_AI <-> _I(input=MESURE, ro);
+- VERROU -> SAISIE(ro);
+- /VERROU -> SAISIE(rw=true);
+- _TRUE -> SAISIE(cligno=0);
+'
+db_domain_query "INSERT INTO syns (parent_id, libelle, page, access_level) VALUES (1, 'Cadran rw', 'TEST_CADRAN_SYN', 6);
+                 INSERT INTO dls (tech_id, syn_id, name, shortname, package, sourcecode)
+                 VALUES ('TEST_CADRAN', (SELECT syn_id FROM syns WHERE page='TEST_CADRAN_SYN'), 'Cadran rw', 'Cadran', 'custom', '');" >/dev/null
+PAYLOAD=$(jq -cn --arg sourcecode "${CADRAN_SOURCE}" '{tech_id:"TEST_CADRAN",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
+assert_http_status 200 "Compilation du DLS de cadran"
+assert_json_field "${RESPONSE}" "error_count" "0" "Cadran rw/ro compilé sans erreur"
+CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TEST_CADRAN';")
+codec_count() { grep -oF "$1" <<<"${CODEC}" | wc -l; }
+_test_start
+if [[ "$(codec_count 'Dls_data_VISUEL_set_rw')" == "3" &&
+      "$(codec_count 'Dls_data_VISUEL_set_rw ( plugin, _TEST_CADRAN_SAISIE, TRUE );')" == "2" &&
+      "$(codec_count 'Dls_data_VISUEL_set_rw ( plugin, _TEST_CADRAN_SAISIE, FALSE );')" == "1" &&
+      "${CODEC}" == *"Dls_data_VISUEL_set_for_REGISTRE( plugin, _TEST_CADRAN_SAISIE, _TEST_CADRAN_CONSIGNE, 0, 0, 0 );"* ]]; then
+    _test_pass "rw/ro générés en déclaration et en action, uniquement sur le cadran du registre"
+else
+    _test_fail "Code rw/ro généré incorrect" "${CODEC}"
+fi
+assert_db_field "mnemos_VISUEL" "rw" "1" "rw initial du cadran enregistré" "tech_id='TEST_CADRAN' AND acronyme='SAISIE'"
+assert_db_field "mnemos_VISUEL" "rw" "0" "Cadran AI en lecture seule" "tech_id='TEST_CADRAN' AND acronyme='SAISIE_AI'"
+
+cadran_rw_on_syn() {
+    api_call GET "/syn/show?syn_page=TEST_CADRAN_SYN" "${USER_TOKEN}" "${TEST_DOMAIN_UUID}" |
+        jq -c '[.visuels[] | select(.tech_id == "TEST_CADRAN" and .acronyme == "SAISIE") | .rw]'
+}
+cadran_agent_state() {
+    mosquitto_pub -V mqttv311 -h 127.0.0.1 -p 11883 \
+        -u "${TEST_DOMAIN_UUID}-agent" -P test_mqtt_pass \
+        -t "${TEST_DOMAIN_UUID}/DLS_VISUEL/TEST_CADRAN/SAISIE" -q 1 \
+        -m "{\"tech_id\":\"TEST_CADRAN\",\"acronyme\":\"SAISIE\",$1}"
+    sleep 0.3
+}
+cadran_set() {
+    api_call POST /syn/set_cadran "${2:-${USER_TOKEN}}" "${TEST_DOMAIN_UUID}" "$1"
+}
+
+_test_start
+if [[ "$(cadran_rw_on_syn)" == "[true]" ]]; then
+    _test_pass "GET /syn/show transmet rw=true à HOME"
+else
+    _test_fail "GET /syn/show ne transmet pas rw=true" "$(cadran_rw_on_syn)"
+fi
+
+log_info "Test: POST /syn/set_cadran - contrôles de l'API et publication SYNOPTIQUE/SET_CADRAN"
+mqtt_capture_start_topic "SYNOPTIQUE/SET_CADRAN/#"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":"20"}')
+assert_http_status 400 "Valeur non numérique refusée"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE"}')
+assert_http_status 400 "Valeur absente refusée"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"INCONNU","valeur":20}')
+assert_http_status 404 "Cadran inconnu refusé"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":20}' "${READONLY_TOKEN}")
+assert_http_status 403 "Niveau d'accès inférieur au synoptique refusé"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE_AI","valeur":20}')
+assert_http_status 400 "Cadran sur une entrée autre qu'un _REGISTRE refusé"
+assert_json_field "${RESPONSE}" "api_error" "Cadran input is not a REGISTRE" "Message d'erreur cible non registre"
+
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":50}')
+assert_http_status 200 "Valeur au-dessus du maximum acceptée"
+sleep 0.3
+CADRAN_MESSAGE=$(grep -m1 "^${TEST_DOMAIN_UUID}/SYNOPTIQUE/SET_CADRAN/" "${MQTT_CAPTURE_FILE}")
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":5}')
+assert_http_status 200 "Valeur sous le minimum acceptée"
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":12.5}')
+assert_http_status 200 "Valeur décimale acceptée"
+
+for STATE in '"rw":false' '"rw":true,"disable":true' '"disable":false,"noshow":true'; do
+    cadran_agent_state "${STATE}"
+    RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":20}')
+    assert_http_status 403 "Cadran non modifiable refusé (${STATE})"
+done
+_test_start
+cadran_agent_state '"rw":false,"noshow":false'
+if [[ "$(cadran_rw_on_syn)" == "[false]" ]]; then
+    _test_pass "GET /syn/show transmet le rw=false publié par l'agent"
+else
+    _test_fail "GET /syn/show ne suit pas le rw de l'agent" "$(cadran_rw_on_syn)"
+fi
+cadran_agent_state '"rw":true'
+RESPONSE=$(cadran_set '{"tech_id":"TEST_CADRAN","acronyme":"SAISIE","valeur":20}')
+assert_http_status 200 "Cadran à nouveau modifiable après rw=true"
+
+SET_CADRAN_TOPIC="${TEST_DOMAIN_UUID}/SYNOPTIQUE/SET_CADRAN/TEST_CADRAN/CONSIGNE"
+mqtt_capture_assert "Seules les saisies valides sont publiées, écrêtées, vers le registre" \
+    "$(jq -cn --arg topic "${SET_CADRAN_TOPIC}" '[30,10,12.5,20] | map({topic:$topic, payload:{valeur:.}})')"
+
+if [[ -n "${DLS_AGENT_SOURCE:-}" ]]; then
+    CADRAN_TMP=$(mktemp -d)
+    mkdir "${CADRAN_TMP}/abls-agent-dls"
+    ln -s "${DLS_AGENT_SOURCE}/include/dls_plugin.h" "${CADRAN_TMP}/abls-agent-dls/dls_plugin.h"
+    db_domain_query "SELECT REPLACE(TO_BASE64(codec), CHAR(10), '') FROM dls WHERE tech_id='TEST_CADRAN';" | base64 -d > "${CADRAN_TMP}/codec.c"
+    _test_start
+    if CADRAN_BUILD=$(gcc -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -I"${CADRAN_TMP}" -I"${DLS_AGENT_SOURCE}/include" \
+            $(pkg-config --cflags glib-2.0 json-glib-1.0 abls-libs abls-agent-libs) \
+            -DGENERATED_CODEC="\"${CADRAN_TMP}/codec.c\"" \
+            "${SCRIPT_DIR}/../cadran-codec.c" "${DLS_AGENT_SOURCE}/src/The_dls_VISUEL.c" \
+            "${DLS_AGENT_SOURCE}/src/The_dls_REGISTRE.c" \
+            $(pkg-config --libs glib-2.0 json-glib-1.0 abls-libs) -lm -o "${CADRAN_TMP}/cadran-codec" 2>&1) &&
+       CADRAN_BUILD=$("${CADRAN_TMP}/cadran-codec" "${CADRAN_MESSAGE%% *}" "${CADRAN_MESSAGE#* }" 30 2>&1); then
+        _test_pass "Agent DLS : la saisie publiée positionne le registre, rw suit les actions rw/ro"
+    else
+        _test_fail "Exécution du cadran rw côté agent" "message='${CADRAN_MESSAGE}' ${CADRAN_BUILD}"
+    fi
+    rm -rf -- "${CADRAN_TMP}"
+else
+    log_info "Exécution côté agent non testée : définir DLS_AGENT_SOURCE vers ABLS-AGENT-DLS"
+fi
+
+RESPONSE=$(api_call DELETE /dls/delete "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_CADRAN"}')
+assert_http_status 200 "Suppression du DLS de cadran"
+db_domain_query "DELETE FROM syns WHERE page='TEST_CADRAN_SYN';" >/dev/null
 
 # =============================================================================
 # TEST: GET /syn/child

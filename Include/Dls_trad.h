@@ -118,6 +118,7 @@
  extern struct ALIAS *Get_option_alias( GList *liste_options, gint token );
  extern gchar *Get_option_chaine( GList *liste_options, gint token, gchar *defaut );
  extern gdouble Get_option_double( GList *liste_options, gint token, gdouble defaut );
+ extern gboolean Check_option_rw ( void *scan_instance, struct ALIAS *alias, GList *options );
 
  extern gboolean Dls_check_mode_VISUEL ( struct DLS_TRAD *Dls_scanner, gchar *forme, gchar *mode );
 

@@ -499,9 +499,11 @@
     return(action);
   }
 /******************************************************************************************************************************/
-/* New_action_visuel: Prepare une struct action avec une commande SI                                                           */
-/* Entrées: numero du motif                                                                                                   */
-/* Sortie: la structure action                                                                                                */
+/* New_action_visuel: Prepare une struct action positionnant un visuel (mode, color, libelle, badge, rw, cligno/noshow/disable*/
+/* Entrées: le scanner, l'alias du visuel, les options de l'action (ou de la déclaration pour Init). Les options rw/ro sont   */
+/*          contrôlées par Check_option_rw; rw/ro n'émet du code que si l'input est un _REGISTRE et reste mémorisé jusqu'à la */
+/*          prochaine action rw/ro                                                                                            */
+/* Sortie: la structure action, ou NULL si erreur                                                                             */
 /******************************************************************************************************************************/
  struct ACTION *New_action_visuel( void *scan_instance, struct ALIAS *alias, GList *local_options )
   { struct DLS_TRAD *Dls_scanner = DlsScanner_get_extra ( scan_instance );
@@ -518,10 +520,12 @@
        return(NULL);
      }
 
+    if (!Check_option_rw ( scan_instance, alias, local_options )) return(NULL);
+
     struct ACTION *action = New_action();
-    gint taille = 1024;
+    gint taille = 2048;
     action->alors = New_chaine( taille );
-    gchar chaine[256];
+    gchar chaine[512];
 
     gchar *mode = Get_option_chaine ( local_options, T_MODE, NULL );
     if ( mode )
@@ -556,6 +560,13 @@
      }
 
     struct ALIAS *input = Get_option_alias  ( alias->options, T_INPUT );
+    gint rw = Get_option_entier ( local_options, T_RW, -1 );
+    if (rw != -1 && input && input->classe == T_REGISTRE)
+     { g_snprintf( chaine, sizeof(chaine),
+                   "  Dls_data_VISUEL_set_rw ( plugin, _%s_%s, %s );\n", alias->tech_id, alias->acronyme, (rw ? "TRUE" : "FALSE") );
+       g_strlcat ( action->alors, chaine, taille );
+     }
+
     gint   cligno       = Get_option_entier ( local_options, CLIGNO, 0 );
     gint   noshow       = Get_option_entier ( local_options, T_NOSHOW, 0 );
     gint   disable      = Get_option_entier ( local_options, T_DISABLE, 0 );
@@ -598,7 +609,7 @@
      }
     else if (input->classe == T_TEMPO)
      { g_snprintf( chaine, sizeof(chaine),
-                   "  Dls_data_VISUEL_set_for_TEMPO( plugin, _%s_%s, _%s_%s,  %d, %d, %d );\n",
+                   "  Dls_data_VISUEL_set_for_TEMPO( plugin, _%s_%s, _%s_%s, %d, %d, %d );\n",
                    alias->tech_id, alias->acronyme, input->tech_id, input->acronyme, cligno, noshow, disable );
        g_strlcat ( action->alors, chaine, taille );
      }

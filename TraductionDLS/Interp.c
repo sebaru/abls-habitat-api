@@ -377,7 +377,7 @@
                 gdouble seuil_nh   = Get_option_double ( alias->options, T_SEUIL_NH,  80  );
                 gdouble seuil_nth  = Get_option_double ( alias->options, T_SEUIL_NTH, 100 );
                 gint    nb_decimal = Get_option_entier ( alias->options, T_DECIMAL,   2   );
-                gint    rw         = Get_option_entier ( alias->options, T_RW,        0   );
+                gint    rw         = ( Check_option_rw ( scan_instance, alias, alias->options ) ? Get_option_entier ( alias->options, T_RW, 0 ) : 0 );
                 if (!Dls_scanner->dry_run)
                  { Mnemo_auto_create_VISUEL ( Dls_scanner->domain, Dls_scanner->PluginNode, alias->acronyme, libelle, forme, mode, couleur,
                                               min, max, seuil_ntb, seuil_nb, seuil_nh, seuil_nth, nb_decimal,

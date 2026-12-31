@@ -163,4 +163,26 @@
      }
     return(defaut);
   }
+/******************************************************************************************************************************/
+/* Check_option_rw: Contrôle les options rw/ro d'un visuel, en déclaration ou en action (à appeler pendant l'analyse)          */
+/* Entrées: le scanner, l'alias du visuel, la liste d'options à contrôler                                                     */
+/* Sortie: FALSE et une erreur de compilation si rw/ro est donné plusieurs fois ou si rw cible une entrée non _REGISTRE       */
+/******************************************************************************************************************************/
+ gboolean Check_option_rw ( void *scan_instance, struct ALIAS *alias, GList *options )
+  { gint nbr_rw = 0, rw = 0;
+    for ( GList *liste = options; liste; liste = g_list_next(liste) )
+     { struct OPTION *option = liste->data;
+       if (option->token == T_RW) { nbr_rw++; rw = option->val_as_int; }
+     }
+    if (nbr_rw > 1)
+     { Emettre_erreur_new ( scan_instance, "'%s:%s': rw/ro must be given only once", alias->tech_id, alias->acronyme );
+       return(FALSE);
+     }
+    struct ALIAS *input = Get_option_alias ( alias->options, T_INPUT );
+    if (rw && !(input && input->classe == T_REGISTRE))
+     { Emettre_erreur_new ( scan_instance, "'%s:%s': rw needs an 'input' _REGISTRE", alias->tech_id, alias->acronyme );
+       return(FALSE);
+     }
+    return(TRUE);
+  }
 /*----------------------------------------------------------------------------------------------------------------------------*/

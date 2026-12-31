@@ -119,6 +119,9 @@ newline       [\n\r]+
 "disable"                  { yylval->val = T_DISABLE;   return T_DISABLE;   }
 "mode"                     { yylval->val = T_MODE;      return T_MODE;      }
 "rw"                       { yylval->val = T_RW;        return T_RW;        }
+"ro"                       { yylval->val = T_RO;        return T_RO;        }
+"true"                     { yylval->val = T_VRAI;      return T_VRAI;      }
+"false"                    { yylval->val = T_FAUX;      return T_FAUX;      }
 "reset"                    { yylval->val = T_RESET;     return T_RESET;     }
 "color"                    { yylval->val = T_COLOR;     return T_COLOR;     }
 "cligno"                   { yylval->val = CLIGNO;      return CLIGNO;      }

@@ -257,6 +257,46 @@ else
     _test_fail "Le dry run en erreur a modifié la base" "avant='${DRY_RUN_BEFORE}', après='${DRY_RUN_ERROR_AFTER}'"
 fi
 
+log_info "Test: POST /dls/compil - options rw/ro des visuels"
+RW_DECLARATIONS=$'#define REG <-> _R;\n#define MES <-> _AI;\n'
+rw_dry_run() {
+    local payload
+    payload=$(jq -cn --arg sourcecode "${RW_DECLARATIONS}$1" '{tech_id:"TEST_DLS",sourcecode:$sourcecode,dry_run:true}')
+    api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${payload}"
+}
+for RW_OPTION in rw rw=1 rw=true ro rw=0 rw=false; do
+    RESPONSE=$(rw_dry_run $'#define CADRAN <-> _I(input=REG, '"${RW_OPTION}"$');\n- _TRUE -> CADRAN('"${RW_OPTION}"$');\n')
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.error_count == 0 and (.error_log | test("\\b(rw|ro)\\b") | not)' >/dev/null 2>&1; then
+        _test_pass "Option visuel '${RW_OPTION}' acceptée en déclaration et en action"
+    else
+        _test_fail "Option visuel '${RW_OPTION}' refusée" "${RESPONSE}"
+    fi
+done
+RESPONSE=$(rw_dry_run $'#define CADRAN_AI <-> _I(input=MES, rw=false);\n- _TRUE -> CADRAN_AI(ro);\n')
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null 2>&1; then
+    _test_pass "ro accepté sur un visuel dont l'entrée n'est pas un _REGISTRE"
+else
+    _test_fail "ro refusé hors _REGISTRE" "${RESPONSE}"
+fi
+while IFS='|' read -r RW_LABEL RW_SOURCE RW_ERROR; do
+    RESPONSE=$(rw_dry_run "$(printf '%b' "${RW_SOURCE}")")
+    _test_start
+    if echo "${RESPONSE}" | jq -e --arg error "${RW_ERROR}" '.error_count > 0 and (.error_log | contains($error))' >/dev/null 2>&1; then
+        _test_pass "${RW_LABEL} refusé"
+    else
+        _test_fail "${RW_LABEL} accepté" "${RESPONSE}"
+    fi
+done <<'EOF'
+rw=2|#define CADRAN <-> _I(input=REG, rw=2);\n|rw must be 0, 1, true or false
+rw et ro dans la déclaration|#define CADRAN <-> _I(input=REG, rw, ro);\n|rw/ro must be given only once
+rw et ro dans une action|#define CADRAN <-> _I(input=REG);\n- _TRUE -> CADRAN(rw, ro);\n|rw/ro must be given only once
+rw déclaré sur une _AI|#define CADRAN <-> _I(input=MES, rw);\n|rw needs an 'input' _REGISTRE
+rw déclaré sans input|#define CADRAN <-> _I(rw);\n|rw needs an 'input' _REGISTRE
+rw en action sur une _AI|#define CADRAN <-> _I(input=MES);\n- _TRUE -> CADRAN(rw=true);\n|rw needs an 'input' _REGISTRE
+EOF
+
 # =============================================================================
 # TEST: POST /dls/set - Modification meta avec paramètres obligatoires
 # =============================================================================

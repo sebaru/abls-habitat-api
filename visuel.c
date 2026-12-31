@@ -111,9 +111,9 @@
     Json_unref ( RootNode );
   }
 /******************************************************************************************************************************/
-/* VISUEL_save_one_to_db: Enregistre un visuel en base                                                                       */
-/* Entrées: la connexion Websocket                                                                                            */
-/* Sortie : néant                                                                                                             */
+/* VISUEL_save_one_to_db: Enregistre l'état dynamique d'un visuel en base (dont rw)                                          */
+/* Entrées: la clef et le visuel de l'arbre, le domaine dans user_data                                                        */
+/* Sortie : FALSE pour poursuivre le parcours de l'arbre                                                                      */
 /******************************************************************************************************************************/
  static gboolean VISUEL_save_one_to_db ( gpointer key, gpointer value, gpointer user_data )
   { struct DOMAIN *domain = user_data;
@@ -133,13 +133,14 @@
     gboolean cligno  = Json_get_bool   ( visuel, "cligno" );
     gboolean noshow  = Json_get_bool   ( visuel, "noshow" );
     gboolean disable = Json_get_bool   ( visuel, "disable" );
+    gboolean rw      = Json_get_bool   ( visuel, "rw" );
     DB_Write ( domain, "INSERT INTO mnemos_VISUEL SET tech_id='%s', acronyme='%s', "
                        "libelle='%s', mode='%s', color='%s', valeur='%f', cligno='%d', noshow='%d', disable='%d', "
-                       "badge='%s' "
+                       "rw='%d', badge='%s' "
                        "ON DUPLICATE KEY UPDATE libelle=VALUE(libelle), mode=VALUE(mode), color=VALUE(color), "
                        "valeur=VALUE(valeur), cligno=VALUE(cligno), noshow=VALUE(noshow), disable=VALUE(disable), "
-                       "badge=VALUE(badge) ",
-                       tech_id, acronyme, libelle, mode, color, valeur, cligno, noshow, disable, badge );
+                       "rw=VALUE(rw), badge=VALUE(badge) ",
+                       tech_id, acronyme, libelle, mode, color, valeur, cligno, noshow, disable, rw, badge );
     g_free(libelle);
     g_free(mode);
     g_free(color);
@@ -214,6 +215,7 @@
        Json_add_bool   ( visuel_dest, "cligno",  Json_get_bool   ( visuel_source, "cligno" ) );
        Json_add_bool   ( visuel_dest, "noshow",  Json_get_bool   ( visuel_source, "noshow" ) );
        Json_add_bool   ( visuel_dest, "disable", Json_get_bool   ( visuel_source, "disable" ) );
+       Json_add_bool   ( visuel_dest, "rw",      Json_get_bool   ( visuel_source, "rw" ) );
      }
   }
 /******************************************************************************************************************************/
@@ -225,6 +227,25 @@
   { g_rw_lock_reader_lock ( &domain->Visuels_sync );
     Json_foreach_array_element ( RootNode, array_name, VISUEL_Add_etat_to_json, domain );
     g_rw_lock_reader_unlock ( &domain->Visuels_sync );
+  }
+/******************************************************************************************************************************/
+/* VISUEL_is_writable: Indique si l'état dynamique courant d'un visuel autorise une saisie IHM                                */
+/* Entrées : le domaine, le tech_id et l'acronyme du visuel                                                                   */
+/* Sortie : TRUE si le visuel est connu, rw, ni disable ni noshow                                                             */
+/******************************************************************************************************************************/
+ gboolean VISUEL_is_writable ( struct DOMAIN *domain, gchar *tech_id, gchar *acronyme )
+  { JsonNode *source = Json_create ();
+    if (!source) return(FALSE);
+    Json_add_string ( source, "tech_id",  tech_id );
+    Json_add_string ( source, "acronyme", acronyme );
+
+    g_rw_lock_reader_lock ( &domain->Visuels_sync );
+    JsonNode *visuel = VISUEL_Lookup ( domain, source );
+    gboolean writable = ( visuel && Json_get_bool ( visuel, "rw" ) &&
+                          !Json_get_bool ( visuel, "disable" ) && !Json_get_bool ( visuel, "noshow" ) );
+    g_rw_lock_reader_unlock ( &domain->Visuels_sync );
+    Json_unref ( source );
+    return(writable);
   }
 /******************************************************************************************************************************/
 /* VISUEL_Handle_one: Traite un visuel recu du Master                                                                         */
@@ -270,15 +291,18 @@
     if ( Json_has_member ( visuel_source, "disable"  ) )
      { Json_add_bool ( visuel_in_tree, "disable", Json_get_bool ( visuel_source, "disable" ) ); }
 
+    if ( Json_has_member ( visuel_source, "rw"       ) )
+     { Json_add_bool ( visuel_in_tree, "rw", Json_get_bool ( visuel_source, "rw" ) ); }
+
     Info ( __func__, "visuel", domain->uuid, LOG_DEBUG,
-           "Visuel '%s:%s' set to '%s' '%s' %f %s, decimal=%d, cligno=%d, noshow=%d, '%s', disable=%d badge='%s'",
+           "Visuel '%s:%s' set to '%s' '%s' %f %s, decimal=%d, cligno=%d, noshow=%d, '%s', disable=%d rw=%d badge='%s'",
            Json_get_string ( visuel_in_tree, "tech_id" ), Json_get_string ( visuel_in_tree, "acronyme" ),
-           Json_get_int ( visuel_in_tree, "mode" ), Json_get_string ( visuel_in_tree, "color" ),
+           Json_get_string ( visuel_in_tree, "mode" ), Json_get_string ( visuel_in_tree, "color" ),
            Json_get_double ( visuel_in_tree, "valeur" ), Json_get_string ( visuel_in_tree, "unite" ),
            Json_get_int ( visuel_in_tree, "nb_decimal" ),
            Json_get_bool ( visuel_in_tree, "cligno" ), Json_get_bool ( visuel_in_tree, "noshow" ),
            Json_get_string ( visuel_in_tree, "libelle" ), Json_get_bool ( visuel_in_tree, "disable" ),
-           Json_get_string ( visuel_in_tree, "badge" ) );
+           Json_get_bool ( visuel_in_tree, "rw" ), Json_get_string ( visuel_in_tree, "badge" ) );
 
     JsonNode *RootNode = Json_create ();                                  /* Recherche les pages avant d'envoyer aux browsers */
     if(RootNode)
