@@ -16,8 +16,9 @@ int main ( void )
    Dls_data_TRIGGER_apply ( &owner );
    g_assert_true ( Dls_data_TRIGGER_get ( &request ) );
    Go ( &producer );
+   g_assert_true ( request.next_active );
    Dls_data_TRIGGER_apply ( &owner );
-   g_assert_true ( Dls_data_TRIGGER_get ( &request ) );
+   g_assert_false ( Dls_data_TRIGGER_get ( &request ) );
    Dls_data_TRIGGER_apply ( &owner );
    g_assert_false ( Dls_data_TRIGGER_get ( &request ) );
    return 0;
@@ -83,12 +84,12 @@ int main ( void )
    g_assert_cmpuint ( output_pulses, ==, 1 );
    run ( &owner );
    g_assert_true ( switch_selected );
-   g_assert_true ( request.active );
+   g_assert_false ( request.active );
    g_assert_cmpuint ( di_pulses, ==, 2 );
    g_assert_cmpuint ( output_pulses, ==, 2 );
    local.etat = FALSE;
    run ( &owner );
-   g_assert_true ( switch_selected );
+   g_assert_false ( switch_selected );
    g_assert_false ( request.active );
    g_assert_cmpuint ( di_pulses, ==, 2 );
    g_assert_cmpuint ( output_pulses, ==, 2 );

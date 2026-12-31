@@ -114,16 +114,13 @@
     return(condition);
   }
 /******************************************************************************************************************************/
-/* New_condition_trigger: Prepare la condition associée à un trigger                                                          */
+/* New_condition_trigger: Prépare la lecture d'un trigger local ou externe en condition                                       */
 /* Entrées: l'instance du scanner, la négation, l'alias et ses options                                                        */
 /* Sortie: la condition générée, ou NULL                                                                                      */
 /******************************************************************************************************************************/
  static struct CONDITION *New_condition_trigger( void *scan_instance, int barre, struct ALIAS *alias, GList *options )
   { if (barre)
      { Emettre_erreur_new ( scan_instance, "Use of / is forbidden in front of TRIGGER '%s:%s'", alias->tech_id, alias->acronyme ); return NULL; }
-    struct DLS_TRAD *scanner = DlsScanner_get_extra ( scan_instance );
-    if (strcasecmp ( alias->tech_id, Json_get_string ( scanner->PluginNode, "tech_id" ) ))
-     { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' can only be read by its owner", alias->tech_id, alias->acronyme ); return NULL; }
     struct CONDITION *condition = New_condition ( TRUE, 384 );
     if (condition)
      { g_snprintf ( condition->chaine, condition->taille, "Dls_data_TRIGGER_get ( _%s_%s )",

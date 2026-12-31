@@ -124,13 +124,17 @@ if [[ -n "${DLS_AGENT_SOURCE:-}" ]]; then
     fi
 fi
 
-READ_PAYLOAD=$(jq -cn '{tech_id:"TRIGGER_SENDER",sourcecode:"- TEST_DLS:REQUEST -> _NOP;",dry_run:true}')
+READ_PAYLOAD=$(jq -cn '{tech_id:"TRIGGER_SENDER",sourcecode:"- TEST_DLS:REQUEST -> _NOP;"}')
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${READ_PAYLOAD}")
+assert_http_status 200 "Compilation d'un lecteur externe"
+READER_CODEC=$(db_domain_query "SELECT codec FROM dls WHERE tech_id='TRIGGER_SENDER';")
 _test_start
-if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("only be read by its owner"))' >/dev/null; then
-    _test_pass "La lecture d'un trigger étranger est refusée"
+if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null &&
+    [[ "${READER_CODEC}" == *'Dls_data_TRIGGER_lookup("TEST_DLS", "REQUEST")'* &&
+       "${READER_CODEC}" == *"Dls_data_TRIGGER_get ( _TEST_DLS_REQUEST )"* ]]; then
+    _test_pass "La lecture d'un trigger externe est générée"
 else
-    _test_fail "Lecture d'un trigger étranger non refusée" "${RESPONSE}"
+    _test_fail "Compilation de la lecture externe incorrecte" "${RESPONSE}"
 fi
 db_domain_query "DELETE FROM dls WHERE tech_id='TRIGGER_SENDER';" >/dev/null
 
