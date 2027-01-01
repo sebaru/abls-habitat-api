@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 137
+ #define DOMAIN_DATABASE_VERSION 138
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -2463,6 +2463,10 @@
     if (db_version<137)                              /* Les SYS:TOP_* deviennent des TRIGGER déclarés par le package Agent_dls */
      { if (!DB_Write ( domain, "DELETE FROM mnemos_MONO WHERE tech_id='SYS' AND acronyme IN "
                                "('TOP_5HZ','TOP_2HZ','TOP_1SEC','TOP_5SEC','TOP_10SEC','TOP_1MIN')" )) return;
+       DB_Cache_invalidate ( domain );
+     }
+    if (db_version<138)                        /* Les SYS:TOP_ALERTE_* deviennent des TRIGGER déclarés par le package Agent_dls */
+     { if (!DB_Write ( domain, "DELETE FROM mnemos_DI WHERE tech_id='SYS' AND acronyme IN ('TOP_ALERTE_1','TOP_ALERTE_2')" )) return;
        DB_Cache_invalidate ( domain );
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/

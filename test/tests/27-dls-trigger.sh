@@ -145,6 +145,8 @@ SYS_SOURCE='#define TOP_1MIN  <-> _TRIGGER(libelle="Impulsion toutes les minutes
 #define TOP_10SEC <-> _TRIGGER(libelle="Impulsion toutes les 10 secondes");
 #define TOP_2HZ   <-> _TRIGGER(libelle="Impulsion toutes les demi-secondes");
 #define TOP_5HZ   <-> _TRIGGER(libelle="Impulsion toutes les 1/5 secondes");
+#define TOP_ALERTE_1 <-> _TRIGGER(libelle="Demande d'"'"'alerte priorité 1");
+#define TOP_ALERTE_2 <-> _TRIGGER(libelle="Demande d'"'"'alerte priorité 2");
 '
 SYS_PAYLOAD=$(jq -cn --arg sourcecode "${SYS_SOURCE}" '{tech_id:"SYS",sourcecode:$sourcecode}')
 for PASS in 1 2; do
@@ -186,6 +188,20 @@ for CASE in "TEST_DLS|SYS:TOP_1SEC" "TEST_DLS|TOP_1SEC" "SYS|TOP_1SEC"; do
         _test_pass "${WRITER} ne peut pas déclencher ${TARGET}"
     else
         _test_fail "${WRITER} a pu déclencher ${TARGET}" "${RESPONSE}"
+    fi
+done
+
+assert_db_count "mnemos_TRIGGER" "2" "Les SYS:TOP_ALERTE_* sont des TRIGGER" \
+    "tech_id='SYS' AND acronyme IN ('TOP_ALERTE_1','TOP_ALERTE_2')"
+
+for TARGET in SYS:TOP_ALERTE_1 TOP_ALERTE_2; do
+    ALERTE_WRITE_PAYLOAD=$(jq -cn --arg source "- _TRUE -> ${TARGET};" '{tech_id:"TEST_DLS",sourcecode:$source,dry_run:true}')
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${ALERTE_WRITE_PAYLOAD}")
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null; then
+        _test_pass "Un module tiers déclenche ${TARGET}"
+    else
+        _test_fail "Le déclenchement de ${TARGET} par un module tiers est refusé" "${RESPONSE}"
     fi
 done
 

@@ -345,13 +345,19 @@
     return(action);
   }
 /******************************************************************************************************************************/
-/* New_action_TRIGGER: Prépare une demande d'impulsion pour un trigger. Les triggers SYS (TOP_*) sont produits par le moteur */
-/*                     DLS uniquement et ne peuvent être déclenchés par aucun module                                          */
+/* New_action_TRIGGER: Prépare une demande d'impulsion pour un trigger. Les tops de fréquence SYS:TOP_{5HZ,2HZ,1SEC,5SEC,   */
+/*                     10SEC,1MIN} sont produits par le moteur DLS et ne peuvent être déclenchés par aucun module            */
 /* Entrées: l'instance du scanner et l'alias du trigger                                                                       */
 /* Sortie: l'action générée, ou NULL si erreur                                                                                */
 /******************************************************************************************************************************/
  struct ACTION *New_action_TRIGGER ( void *scan_instance, struct ALIAS *alias )
-  { if (!strcasecmp ( alias->tech_id, "SYS" ))
+  { static const gchar *sys_tops[] = { "TOP_5HZ", "TOP_2HZ", "TOP_1SEC", "TOP_5SEC", "TOP_10SEC", "TOP_1MIN", NULL };
+    gboolean read_only = FALSE;
+    if (!strcasecmp ( alias->tech_id, "SYS" ))
+     { for ( gint i=0; sys_tops[i]; i++ )
+        { if (!strcmp ( alias->acronyme, sys_tops[i] )) { read_only = TRUE; break; } }
+     }
+    if (read_only)
      { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' is read-only", alias->tech_id, alias->acronyme );
        return NULL;
      }
