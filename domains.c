@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 136
+ #define DOMAIN_DATABASE_VERSION 137
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -2459,6 +2459,11 @@
                "CONSTRAINT `fk_agent_assistant_server_uuid` FOREIGN KEY (`server_uuid`) REFERENCES `agent_server` (`server_uuid`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" )) return;
        if (!DOMAIN_seed_log_facilities ( domain )) return;
+     }
+    if (db_version<137)                              /* Les SYS:TOP_* deviennent des TRIGGER déclarés par le package Agent_dls */
+     { if (!DB_Write ( domain, "DELETE FROM mnemos_MONO WHERE tech_id='SYS' AND acronyme IN "
+                               "('TOP_5HZ','TOP_2HZ','TOP_1SEC','TOP_5SEC','TOP_10SEC','TOP_1MIN')" )) return;
+       DB_Cache_invalidate ( domain );
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/
     DB_Write ( domain,

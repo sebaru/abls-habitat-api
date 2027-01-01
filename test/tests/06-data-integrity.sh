@@ -17,7 +17,7 @@ log_suite "Suite 06 - Intégrité des données"
 
 ADMIN_TOKEN=$(make_admin_token)
 
-assert_master_db_field "domains" "db_version" "136" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+assert_master_db_field "domains" "db_version" "137" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
 ASSISTANT_TABLE=$(db_domain_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='agent_assistant';")
 _test_start
 if [[ "${ASSISTANT_TABLE}" == "1" ]]; then

@@ -345,12 +345,17 @@
     return(action);
   }
 /******************************************************************************************************************************/
-/* New_action_TRIGGER: Prépare une demande d'impulsion pour un trigger                                                        */
+/* New_action_TRIGGER: Prépare une demande d'impulsion pour un trigger. Les triggers SYS (TOP_*) sont produits par le moteur */
+/*                     DLS uniquement et ne peuvent être déclenchés par aucun module                                          */
 /* Entrées: l'instance du scanner et l'alias du trigger                                                                       */
-/* Sortie: l'action générée, ou NULL                                                                                          */
+/* Sortie: l'action générée, ou NULL si erreur                                                                                */
 /******************************************************************************************************************************/
  struct ACTION *New_action_TRIGGER ( void *scan_instance, struct ALIAS *alias )
-  { struct ACTION *action = New_action();
+  { if (!strcasecmp ( alias->tech_id, "SYS" ))
+     { Emettre_erreur_new ( scan_instance, "TRIGGER '%s:%s' is read-only", alias->tech_id, alias->acronyme );
+       return NULL;
+     }
+    struct ACTION *action = New_action();
     if (!action) return NULL;
     action->alors = g_strdup_printf ( "   Dls_data_TRIGGER_set_pulse ( plugin, _%s_%s );\n", alias->tech_id, alias->acronyme );
     return action;

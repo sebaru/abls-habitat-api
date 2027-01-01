@@ -138,6 +138,61 @@ else
 fi
 db_domain_query "DELETE FROM dls WHERE tech_id='TRIGGER_SENDER';" >/dev/null
 
+SYS_ORIGINAL_SOURCE=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10), '') FROM dls WHERE tech_id='SYS';")
+SYS_SOURCE='#define TOP_1MIN  <-> _TRIGGER(libelle="Impulsion toutes les minutes");
+#define TOP_1SEC  <-> _TRIGGER(libelle="Impulsion toutes les secondes");
+#define TOP_5SEC  <-> _TRIGGER(libelle="Impulsion toutes les 5 secondes");
+#define TOP_10SEC <-> _TRIGGER(libelle="Impulsion toutes les 10 secondes");
+#define TOP_2HZ   <-> _TRIGGER(libelle="Impulsion toutes les demi-secondes");
+#define TOP_5HZ   <-> _TRIGGER(libelle="Impulsion toutes les 1/5 secondes");
+'
+SYS_PAYLOAD=$(jq -cn --arg sourcecode "${SYS_SOURCE}" '{tech_id:"SYS",sourcecode:$sourcecode}')
+for PASS in 1 2; do
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${SYS_PAYLOAD}")
+    assert_http_status 200 "Compilation ${PASS} de SYS avec les TOP en TRIGGER"
+    assert_db_count "mnemos_TRIGGER" "6" "Les six SYS:TOP_* sont des TRIGGER après la compilation ${PASS}" \
+        "tech_id='SYS' AND acronyme IN ('TOP_5HZ','TOP_2HZ','TOP_1SEC','TOP_5SEC','TOP_10SEC','TOP_1MIN')"
+done
+
+for TARGET in SYS:TOP_1SEC TOP_1SEC; do
+    TOP_READ_PAYLOAD=$(jq -cn --arg target "${TARGET}" '{tech_id:"TEST_DLS",sourcecode:("- " + $target + " -> _NOP;"),dry_run:true}')
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${TOP_READ_PAYLOAD}")
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null; then
+        _test_pass "Un module tiers lit ${TARGET}"
+    else
+        _test_fail "La lecture de ${TARGET} par un module tiers est refusée" "${RESPONSE}"
+    fi
+done
+
+TOP_NEGATED_PAYLOAD=$(jq -cn '{tech_id:"TEST_DLS",sourcecode:"- /SYS:TOP_1SEC -> _NOP;",dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${TOP_NEGATED_PAYLOAD}")
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("Use of / is forbidden in front of TRIGGER"))' >/dev/null; then
+    _test_pass "La négation de SYS:TOP_1SEC est refusée"
+else
+    _test_fail "La négation de SYS:TOP_1SEC n'a pas été refusée" "${RESPONSE}"
+fi
+
+for CASE in "TEST_DLS|SYS:TOP_1SEC" "TEST_DLS|TOP_1SEC" "SYS|TOP_1SEC"; do
+    IFS='|' read -r WRITER TARGET <<< "${CASE}"
+    SOURCE_PREFIX=""
+    [[ "${WRITER}" == "SYS" ]] && SOURCE_PREFIX="${SYS_SOURCE}"
+    TOP_WRITE_PAYLOAD=$(jq -cn --arg tech_id "${WRITER}" --arg source "${SOURCE_PREFIX}- _TRUE -> ${TARGET};" \
+        '{tech_id:$tech_id,sourcecode:$source,dry_run:true}')
+    RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${TOP_WRITE_PAYLOAD}")
+    _test_start
+    if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("TRIGGER '"'"'SYS:TOP_1SEC'"'"' is read-only"))' >/dev/null; then
+        _test_pass "${WRITER} ne peut pas déclencher ${TARGET}"
+    else
+        _test_fail "${WRITER} a pu déclencher ${TARGET}" "${RESPONSE}"
+    fi
+done
+
+db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${SYS_ORIGINAL_SOURCE}') WHERE tech_id='SYS';" >/dev/null
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"SYS"}')
+assert_http_status 200 "Restauration de SYS après test des TOP"
+
 db_domain_query "UPDATE dls SET sourcecode=FROM_BASE64('${ORIGINAL_SOURCE}') WHERE tech_id='TEST_DLS';" >/dev/null
 RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" '{"tech_id":"TEST_DLS"}')
 assert_http_status 200 "Restauration après test TRIGGER"
