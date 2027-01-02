@@ -103,6 +103,30 @@ and DLS agent ABI together.
 In a `switch`, DI pulse actions are requested on every run in which their
 branch is selected.
 
+### Text commands on triggers
+
+Declare `#define REQUEST <-> _TRIGGER(map_sms="POMPE ON");`.
+Schema version 139 adds nullable `mnemos_TRIGGER.map_sms`
+(64 characters, `NULL` by default).
+Compilation stores an uppercase, trimmed command and sets it to `NULL`
+when the option is removed; a dry run never changes it.
+`POST /run/trigger/search_txt` takes `{"texte":"POMPE ON"}` and returns
+`nbr_results` and `results` containing `tech_id`, `acronyme`, `libelle` and
+`map_sms`. Exact matches take priority over literal substring matches.
+Empty or overlong text is rejected. SMS/IMSG execute only a unique result,
+using non-retained local MQTT `SET_TRIGGER/<tech_id>/<acronyme>` with
+`from_agent_tech_id`. The DLS runtime rejects the six read-only SYS frequency
+triggers. `GET /trigger/list` lists commands visible to the authenticated
+console user; edit commands through DLS sources or packages.
+
+Deploy the API, shared agent library and DLS runtime first, migrate the
+authoritative custom sources and local packages, compile/reload the plugins,
+then update SMS/IMSG and the console. The old mapping search endpoint and
+DI text mapping generation remain available during migration. Do not delete
+`_COMMAND_TEXT` mappings until all existing commands have been accounted for;
+unassigned mappings are not automatically activated. Ozoir's local volet
+package uses LOCK/UNLOCK, unlike the shared STATIC AUTO/MANU variant.
+
 ## DLS execution status
 
 `dls.running_status` is a `VARCHAR(128)` immediately after `enable`, defaulting

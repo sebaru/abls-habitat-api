@@ -5,7 +5,7 @@ source "${SCRIPT_DIR}/../lib/test-utils.sh"
 log_suite "Suite 27 - DLS TRIGGER"
 ADMIN_TOKEN=$(make_admin_token)
 ORIGINAL_SOURCE=$(db_domain_query "SELECT REPLACE(TO_BASE64(sourcecode), CHAR(10), '') FROM dls WHERE tech_id='TEST_DLS';")
-SOURCE='#define REQUEST <-> _TRIGGER(libelle="Demande");
+SOURCE='#define REQUEST <-> _TRIGGER(libelle="Demande",map_sms="test on");
 #define INPUT <-> _DI;
 #define GATE <-> _DI;
 #define LOCAL <-> _DI;
@@ -37,6 +37,88 @@ if [[ "${ERRORS}" == "0" && "${ROWS}" == "1" &&
 else
     _test_fail "Compilation TRIGGER incorrecte" "errors=${ERRORS}, rows=${ROWS}, codec=${CODEC}"
 fi
+
+assert_db_field "mnemos_TRIGGER" "map_sms" "TEST ON" "La commande texte du trigger est normalisée" "tech_id='TEST_DLS' AND acronyme='REQUEST'"
+assert_db_count "mappings" "0" "map_sms sur TRIGGER ne crée pas de mapping" "agent_tech_id='_COMMAND_TEXT' AND tech_id='TEST_DLS' AND acronyme='REQUEST'"
+
+TEXT_SOURCE='#define SECOND <-> _TRIGGER(map_sms="TEST ON LONG");
+#define LITERAL <-> _TRIGGER(map_sms="TEST 100%_ON");
+'"${SOURCE}"$'\n''- SECOND + LITERAL -> _NOP;'
+TEXT_PAYLOAD=$(jq -cn --arg sourcecode "${TEXT_SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${TEXT_PAYLOAD}")
+assert_http_status 200 "Compilation des commandes texte"
+assert_db_field "dls" "error_count" "0" "Les commandes texte compilent sans erreur" "tech_id='TEST_DLS'"
+for CASE in 'test on|1|REQUEST' 'TEST|3|' '100%_|1|LITERAL' 'UNKNOWN|0|'; do
+    IFS='|' read -r TEXT EXPECTED_COUNT EXPECTED_ACRONYME <<< "${CASE}"
+    TEXT_REQUEST=$(jq -cn --arg texte "${TEXT}" '{texte:$texte}')
+    RESPONSE=$(api_call_agent POST /run/trigger/search_txt "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" "${TEXT_REQUEST}")
+    assert_http_status 200 "Recherche trigger '${TEXT}'"
+    _test_start
+    if echo "${RESPONSE}" | jq -e --argjson count "${EXPECTED_COUNT}" --arg acronyme "${EXPECTED_ACRONYME}" \
+        '.nbr_results == $count and (.results | length) == $count and
+         (if $acronyme != "" then .results[0].acronyme == $acronyme and
+          (.results[0] | has("tech_id") and has("libelle") and has("map_sms") and (has("agent_acronyme") | not)) else true end)' >/dev/null; then
+        _test_pass "Résultats exacts, partiels ou littéraux pour '${TEXT}'"
+    else
+        _test_fail "Recherche trigger incorrecte pour '${TEXT}'" "${RESPONSE}"
+    fi
+done
+for INVALID in '{}' '{"texte":null}' '{"texte":42}' '{"texte":"   "}'; do
+    RESPONSE=$(api_call_agent POST /run/trigger/search_txt "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" "${INVALID}")
+    assert_http_status 400 "Rejet d'une commande texte invalide"
+done
+LONG_TEXT=$(printf '%065d' 0)
+LONG_REQUEST=$(jq -cn --arg texte "${LONG_TEXT}" '{texte:$texte}')
+RESPONSE=$(api_call_agent POST /run/trigger/search_txt "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" "${LONG_REQUEST}")
+assert_http_status 400 "Rejet d'une commande de plus de 64 caractères"
+LONG_SOURCE=$(jq -cn --arg texte "${LONG_TEXT}" \
+    '{tech_id:"TEST_DLS",sourcecode:("#define REQUEST <-> _TRIGGER(map_sms=\"" + $texte + "\");"),dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${LONG_SOURCE}")
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count > 0 and (.error_log | contains("map_sms exceeds 64 characters"))' >/dev/null; then
+    _test_pass "Le compilateur refuse une commande trop longue en dry_run"
+else
+    _test_fail "Le compilateur accepte une commande trop longue" "${RESPONSE}"
+fi
+LIMIT_TEXT="${LONG_TEXT:1}"
+LIMIT_REQUEST=$(jq -cn --arg texte "${LIMIT_TEXT}" '{texte:$texte}')
+RESPONSE=$(api_call_agent POST /run/trigger/search_txt "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" "${LIMIT_REQUEST}")
+assert_http_status 200 "Une commande de 64 caractères est acceptée"
+LIMIT_SOURCE=$(jq -cn --arg texte "${LIMIT_TEXT}" \
+    '{tech_id:"TEST_DLS",sourcecode:("#define REQUEST <-> _TRIGGER(map_sms=\"" + $texte + "\");"),dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${LIMIT_SOURCE}")
+_test_start
+if echo "${RESPONSE}" | jq -e '.error_count == 0' >/dev/null; then
+    _test_pass "Le compilateur accepte exactement 64 caractères"
+else
+    _test_fail "Le compilateur refuse une commande de 64 caractères" "${RESPONSE}"
+fi
+RESPONSE=$(api_call GET /trigger/list "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "")
+assert_http_status 200 "Liste des commandes déclarées"
+_test_start
+if echo "${RESPONSE}" | jq -e 'any(.triggers[]; .map_sms == "TEST ON" and .tech_id == "TEST_DLS")' >/dev/null; then
+    _test_pass "La console reçoit les commandes texte"
+else
+    _test_fail "Commande absente de la liste" "${RESPONSE}"
+fi
+
+MODIFIED_SOURCE="${SOURCE/test on/test off}"
+MODIFIED_PAYLOAD=$(jq -cn --arg sourcecode "${MODIFIED_SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode,dry_run:true}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${MODIFIED_PAYLOAD}")
+assert_db_field "mnemos_TRIGGER" "map_sms" "TEST ON" "dry_run ne modifie pas map_sms" "tech_id='TEST_DLS' AND acronyme='REQUEST'"
+MODIFIED_PAYLOAD=$(jq -cn --arg sourcecode "${MODIFIED_SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${MODIFIED_PAYLOAD}")
+assert_db_field "mnemos_TRIGGER" "map_sms" "TEST OFF" "La recompilation modifie map_sms" "tech_id='TEST_DLS' AND acronyme='REQUEST'"
+WITHOUT_MAP_SOURCE="${SOURCE/,map_sms=\"test on\"/}"
+WITHOUT_MAP_PAYLOAD=$(jq -cn --arg sourcecode "${WITHOUT_MAP_SOURCE}" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${WITHOUT_MAP_PAYLOAD}")
+assert_db_count "mnemos_TRIGGER" "1" "Le retrait de l'option positionne map_sms à NULL" "tech_id='TEST_DLS' AND acronyme='REQUEST' AND map_sms IS NULL"
+RESPONSE=$(api_call_agent POST /run/trigger/search_txt "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" SYS "${TEST_DOMAIN_SECRET}" '{"texte":"TEST"}')
+assert_json_field "${RESPONSE}" "nbr_results" "0" "Une commande NULL est exclue de la recherche"
+EMPTY_MAP_PAYLOAD=$(jq -cn --arg sourcecode "${SOURCE/test on/   }" '{tech_id:"TEST_DLS",sourcecode:$sourcecode}')
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${EMPTY_MAP_PAYLOAD}")
+assert_db_count "mnemos_TRIGGER" "1" "Une option vide positionne map_sms à NULL" "tech_id='TEST_DLS' AND acronyme='REQUEST' AND map_sms IS NULL"
+RESPONSE=$(api_call POST /dls/compil "${ADMIN_TOKEN}" "${TEST_DOMAIN_UUID}" "${PAYLOAD}")
 
 for TARGET in REQUEST TEST_DLS:REQUEST test_dls:REQUEST; do
     OWNER_PAYLOAD=$(jq -cn --arg target "${TARGET}" \

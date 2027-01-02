@@ -29,7 +29,7 @@
  #include "Http.h"
 
  extern struct GLOBAL Global;                                                                       /* Configuration de l'API */
- #define DOMAIN_DATABASE_VERSION 138
+ #define DOMAIN_DATABASE_VERSION 139
 
 /******************************************************************************************************************************/
 /* DOMAIN_create_histo_bit: Cree la table d'archives principale si elle est absente                                           */
@@ -719,6 +719,7 @@
                "`acronyme` VARCHAR(64) COLLATE utf8_unicode_ci NOT NULL,"
                "`used` BOOLEAN NOT NULL DEFAULT 0,"
                "`libelle` VARCHAR(128) COLLATE utf8_unicode_ci NOT NULL DEFAULT 'default',"
+               "`map_sms` VARCHAR(64) COLLATE utf8_unicode_ci NULL DEFAULT NULL,"
                "UNIQUE (`tech_id`,`acronyme`),"
                "CONSTRAINT `fk_mnemos_trigger_tech_id` FOREIGN KEY (`tech_id`) REFERENCES `dls` (`tech_id`) ON DELETE CASCADE ON UPDATE CASCADE"
                ") ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci AUTO_INCREMENT=10000" );
@@ -2467,6 +2468,15 @@
      }
     if (db_version<138)                        /* Les SYS:TOP_ALERTE_* deviennent des TRIGGER déclarés par le package Agent_dls */
      { if (!DB_Write ( domain, "DELETE FROM mnemos_DI WHERE tech_id='SYS' AND acronyme IN ('TOP_ALERTE_1','TOP_ALERTE_2')" )) return;
+       DB_Cache_invalidate ( domain );
+     }
+    if (db_version<139)
+     { if (!DB_Write ( domain, "ALTER TABLE mnemos_TRIGGER ADD COLUMN IF NOT EXISTS map_sms "
+                               "VARCHAR(64) COLLATE utf8_unicode_ci NULL DEFAULT NULL" )) return;
+       if (!DB_Write ( domain, "UPDATE mnemos_TRIGGER t INNER JOIN mappings m "
+                               "ON m.tech_id=t.tech_id AND m.acronyme=t.acronyme "
+                               "SET t.map_sms=UPPER(TRIM(m.agent_acronyme)) "
+                               "WHERE m.agent_tech_id='_COMMAND_TEXT' AND (t.map_sms IS NULL OR t.map_sms='')" )) return;
        DB_Cache_invalidate ( domain );
      }
 /*---------------------------------------------------------- Views -----------------------------------------------------------*/

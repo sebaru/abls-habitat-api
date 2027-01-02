@@ -17,7 +17,7 @@ log_suite "Suite 06 - Intégrité des données"
 
 ADMIN_TOKEN=$(make_admin_token)
 
-assert_master_db_field "domains" "db_version" "138" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
+assert_master_db_field "domains" "db_version" "139" "Domain schema migrated" "domain_uuid='${TEST_DOMAIN_UUID}'"
 ASSISTANT_TABLE=$(db_domain_query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='agent_assistant';")
 _test_start
 if [[ "${ASSISTANT_TABLE}" == "1" ]]; then
@@ -43,6 +43,14 @@ else
     _test_fail "Trigger table missing after migration" "tables=${TRIGGER_TABLE}"
 fi
 assert_master_db_field "domains" "ia_provider" "mistral" "IA provider defaults to Mistral" "domain_uuid='${TEST_DOMAIN_UUID}'"
+TRIGGER_MAP_SMS=$(db_domain_query "SELECT CONCAT(COLUMN_TYPE, '|', IS_NULLABLE, '|', COALESCE(COLUMN_DEFAULT,'NULL'))
+    FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mnemos_TRIGGER' AND COLUMN_NAME='map_sms';")
+_test_start
+if [[ "${TRIGGER_MAP_SMS}" == "varchar(64)|YES|NULL" ]]; then
+    _test_pass "Migration makes map_sms nullable with a NULL default"
+else
+    _test_fail "Incorrect map_sms migration" "${TRIGGER_MAP_SMS}"
+fi
 assert_db_count "agent_log_facilities" "0" "Previous debug facility selections cleared by migration"
 assert_db_field "log_facilities" "log_facility_id" "10001" "Existing facility identifier preserved" "log_facility='http'"
 

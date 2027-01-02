@@ -264,9 +264,12 @@
           break;
         }
        case T_TRIGGER:
-        { if (!strcmp ( alias->tech_id, plugin_tech_id ))
+        { gchar *map_sms = Get_option_chaine ( alias->options, T_MAP_SMS, NULL );
+          if (map_sms && g_utf8_strlen ( map_sms, -1 ) > 64)
+           { Emettre_erreur_new ( scan_instance, "TRIGGER map_sms exceeds 64 characters for '%s:%s'", alias->tech_id, alias->acronyme ); }
+          else if (!strcmp ( alias->tech_id, plugin_tech_id ))
            { if (!Dls_scanner->dry_run)
-              { if (!Mnemo_auto_create_TRIGGER_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle ))
+              { if (!Mnemo_auto_create_TRIGGER_from_dls ( Dls_scanner->domain, plugin_tech_id, alias->acronyme, libelle, map_sms ))
                  { Emettre_erreur_new ( scan_instance, "Unable to create TRIGGER '%s:%s'", plugin_tech_id, alias->acronyme ); }
               }
            }

@@ -148,7 +148,7 @@ NEW_DOMAIN_UUID=$(echo "${RESPONSE}" | jq -r '.domain_uuid // empty' 2>/dev/null
 _test_start
 if [[ -n "${NEW_DOMAIN_UUID}" && "${NEW_DOMAIN_UUID}" != "null" ]]; then
     _test_pass "POST /domain/add retourne un domain_uuid (${NEW_DOMAIN_UUID})"
-    assert_master_db_field "domains" "db_version" "137" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
+    assert_master_db_field "domains" "db_version" "139" "POST /domain/add initialise la version du schéma" "domain_uuid='${NEW_DOMAIN_UUID}'"
 else
     _test_fail "POST /domain/add ne retourne pas de domain_uuid" "${RESPONSE}"
     NEW_DOMAIN_UUID=""
@@ -201,6 +201,14 @@ if [[ -n "${NEW_DOMAIN_UUID}" ]]; then
         _test_pass "Le nouveau domaine possède la table des triggers"
     else
         _test_fail "Table des triggers absente du nouveau domaine" "tables=${NEW_TRIGGER_TABLE}"
+    fi
+    NEW_TRIGGER_MAP_SMS=$(domain_db_query "SELECT CONCAT(COLUMN_TYPE, '|', IS_NULLABLE, '|', COALESCE(COLUMN_DEFAULT,'NULL'))
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mnemos_TRIGGER' AND COLUMN_NAME='map_sms';")
+    _test_start
+    if [[ "${NEW_TRIGGER_MAP_SMS}" == "varchar(64)|YES|NULL" ]]; then
+        _test_pass "Le nouveau domaine possède map_sms nullable et NULL par défaut"
+    else
+        _test_fail "Colonne map_sms incorrecte" "${NEW_TRIGGER_MAP_SMS}"
     fi
 
     RUNNING_STATUS_SCHEMA=$(domain_db_query "SELECT CONCAT(c.COLUMN_TYPE, '|', c.COLUMN_DEFAULT, '|', p.COLUMN_NAME)

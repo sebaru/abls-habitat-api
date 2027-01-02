@@ -615,6 +615,7 @@
           else if (!strcasecmp ( path, "/run/agent/add/horloge"      )) RUN_AGENT_ADD_HORLOGE_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/mnemos/save"            )) RUN_MNEMOS_SAVE_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/mapping/search_txt"     )) RUN_MAPPING_SEARCH_TXT_request_post ( domain, path, &abls_headers, msg, request );
+          else if (!strcasecmp ( path, "/run/trigger/search_txt"     )) RUN_TRIGGER_SEARCH_TXT_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/user/can_send_txt_cde"  )) RUN_USER_CAN_SEND_TXT_CDE_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/modbus/add/io"          )) RUN_MODBUS_ADD_IO_request_post ( domain, path, &abls_headers, msg, request );
           else if (!strcasecmp ( path, "/run/phidget/add/io"         )) RUN_PHIDGET_ADD_IO_request_post ( domain, path, &abls_headers, msg, request );
@@ -700,6 +701,7 @@
        else if (!strcasecmp ( path, "/syn/show" ))         SYNOPTIQUE_SHOW_request_get ( domain, token, path, msg, url_param );
        else if (!strcasecmp ( path, "/syn/camera/list" ))  SYN_CAMERA_LIST_request_get ( domain, token, path, msg, url_param );
        else if (!strcasecmp ( path, "/dls/list" ))         DLS_LIST_request_get        ( domain, token, path, msg, url_param );
+       else if (!strcasecmp ( path, "/trigger/list" ))     TRIGGER_LIST_request_get    ( domain, token, path, msg, url_param );
        else if (!strcasecmp ( path, "/dls/source" ))       DLS_SOURCE_request_get      ( domain, token, path, msg, url_param );
        else if (!strcasecmp ( path, "/dls/package/list" ))   DLS_PACKAGE_LIST_request_get   ( domain, token, path, msg, url_param );
        else if (!strcasecmp ( path, "/dls/package/source" )) DLS_PACKAGE_SOURCE_request_get ( domain, token, path, msg, url_param );

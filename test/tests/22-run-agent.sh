@@ -6,7 +6,7 @@
 #   Sécurité : signature invalide → 403, domaine manquant → 400
 #   GET  : /run/users/wanna_be_notified, /run/dls/load, /run/dls/plugins,
 #          /run/mapping/list, /run/horloges
-#   POST : /run/agent/config, /run/mapping/search_txt,
+#   POST : /run/agent/config, /run/trigger/search_txt,
 #           /run/user/can_send_txt_cde, /run/modbus/add/io,
 #           /run/phidget/add/io, /run/gpiod/add/io,
 #           /run/agent/add/{di,ci,do,ai,ao,mono,bi,watchdog,horloge},
@@ -271,18 +271,18 @@ else
 fi
 
 # =============================================================================
-# POST /run/mapping/search_txt
+# POST /run/trigger/search_txt
 # =============================================================================
-log_info "Test: POST /run/mapping/search_txt"
-RESPONSE=$(api_call_agent POST /run/mapping/search_txt \
+log_info "Test: POST /run/trigger/search_txt"
+RESPONSE=$(api_call_agent POST /run/trigger/search_txt \
     "${TEST_DOMAIN_UUID}" "${TEST_AGENT_UUID}" "${TEST_AGENT_TECH_ID}" "${TEST_DOMAIN_SECRET}" \
-    '{"agent_acronyme":"MOD_AI_01"}')
+    '{"texte":"MOD_AI_01"}')
 
 _test_start
 if [[ "${LAST_HTTP_CODE}" == "200" ]]; then
-    _test_pass "POST /run/mapping/search_txt → HTTP 200"
+    _test_pass "POST /run/trigger/search_txt → HTTP 200"
 else
-    _test_fail "POST /run/mapping/search_txt" "attendu: 200, reçu: ${LAST_HTTP_CODE}"
+    _test_fail "POST /run/trigger/search_txt" "attendu: 200, reçu: ${LAST_HTTP_CODE}"
 fi
 
 # =============================================================================
